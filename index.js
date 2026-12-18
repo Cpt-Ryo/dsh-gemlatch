@@ -161,6 +161,44 @@ export function apply(ctx, rawConfig) {
     return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
   }
 
+  async function doConfigure(patch, restart = true) {
+    refresh();
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      return { ok: false, error: "patch must be an object of dsh-gemlatch config fields" };
+    }
+    const allowed = new Set(FIELDS);
+    const next = {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (allowed.has(key)) next[key] = value;
+    }
+    if (Object.keys(next).length === 0) return { ok: false, error: "no recognised config fields in patch" };
+    const editor = ctx.get("configEditor");
+    const entry = ctx.fiber && ctx.fiber.entry;
+    if (!editor || typeof editor.edit !== "function" || !entry) {
+      return { ok: false, error: "configEditor is unavailable in this DSH profile" };
+    }
+    await editor.edit(entry, (current) => ({ ...current, ...next }));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    refresh();
+    let restarted = false;
+    if (restart) {
+      await supervisor.stop();
+      refresh();
+      const started = await supervisor.start("config-updated");
+      restarted = Boolean(started && started.ok !== false);
+    }
+    const st = await inspectSetup(config);
+    return {
+      ok: true,
+      saved: next,
+      restarted,
+      stage: st.stage,
+      setup: st,
+      supervisor: supervisor.status(),
+      nextAction: nextActionText(st.stage, config, st.endpoint),
+    };
+  }
+
   function buildTools() {
     return [
       {
@@ -271,9 +309,15 @@ export function apply(ctx, rawConfig) {
           properties: {
             action: {
               type: "string",
-              enum: ["status", "auto", "cloudflare_login", "provision", "open_browser", "guide"],
+              enum: ["status", "auto", "cloudflare_login", "provision", "open_browser", "guide", "configure"],
               description: "Setup action.",
             },
+            patch: {
+              type: "object",
+              additionalProperties: true,
+              description: "For action=configure: config fields to save through the DSH config editor, e.g. { hostname, workspace, mention }. All fields are volatile; the stack is restarted when restart is true.",
+            },
+            restart: { type: "boolean", description: "For action=configure: restart the managed stack after saving (default true)." },
           },
         },
         output: { schema: {}, render: textRender },
@@ -289,6 +333,9 @@ export function apply(ctx, rawConfig) {
             return jsonSafe(p);
           }
           if (args.action === "open_browser") return jsonSafe(await doOpenBrowser());
+          if (args.action === "configure") {
+            return jsonSafe(await doConfigure(args.patch, args.restart === undefined ? true : Boolean(args.restart)));
+          }
           if (args.action === "guide") {
             const guide = getSetupGuide(config, "all");
             const st = await inspectSetup(config);
@@ -364,4 +411,40 @@ export function apply(ctx, rawConfig) {
   for (const def of buildTools()) {
     ctx.effect(() => ctx.tools.register(def), "dsh-gemlatch: register tool " + def.name);
   }
+
+  // DSH applies volatile field edits in place (without re-running apply). Watch for
+  // settings-form saves and reconverge the managed stack on the new configuration.
+  ctx.effect(() => {
+    let reconfiguring = false;
+    const timer = setInterval(async () => {
+      if (reconfiguring) return;
+      let before = "";
+      let after = "";
+      try {
+        before = JSON.stringify(config);
+        refresh();
+        after = JSON.stringify(config);
+      } catch (err) {
+        log("config-refresh-failed", { err: String(err) });
+        return;
+      }
+      if (before === after) return;
+      reconfiguring = true;
+      try {
+        log("settings-changed", { reason: "volatile settings form" });
+        await supervisor.stop();
+        refresh();
+        const st = await inspectSetup(config);
+        if (config.autoStart && st.stage === "ready") {
+          await supervisor.start("settings-changed");
+        }
+      } catch (err) {
+        log("settings-reconfigure-failed", { err: String(err) });
+      } finally {
+        reconfiguring = false;
+      }
+    }, 2000);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }, "dsh-gemlatch: reconverge after settings form saves");
 }

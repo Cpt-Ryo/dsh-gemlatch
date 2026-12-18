@@ -33,7 +33,7 @@
 
 ### 方式 B：从 .tgz 安装（没有 git 时）
 
-1. 到 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载 `dsh-gemlatch-1.0.0.tgz`（或者自己执行 `pnpm pack`）。
+1. 到 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载 `dsh-gemlatch-1.0.1.tgz`（或者自己执行 `pnpm pack`）。
 2. 在 DSH 添加插件时填这个 tgz 的本地绝对路径，或它的 https 地址。
 
 ## 首次一次性设置（约 3 分钟）
@@ -84,7 +84,7 @@
 
 | 工具 | 作用 |
 | --- | --- |
-| `gemlatch_setup` | 首次引导：`status`（缺什么）/ `auto`（下载、校验、建隧道、启动、拉浏览器）/ `cloudflare_login` / `provision` / `open_browser` / `guide`（中文步骤+endpoint） |
+| `gemlatch_setup` | 首次引导：`status`（缺什么）/ `auto`（下载、校验、建隧道、启动、拉浏览器）/ `cloudflare_login` / `provision` / `open_browser` / `guide`（中文步骤+endpoint）/ `configure`（经 DSH 配置编辑器保存配置并重启链路） |
 | `gemlatch_stack` | `status` / `start` / `stop` / `restart` / `url` / `ensure_browser` |
 | `gemlatch_delegate` | 向 Gemini 派单并返回 `report`（默认新对话；支持 `continue`、`force`、`template`、`workspace`、`uiMode`、`webModel`、`timeoutSec`）。内部会等 Gemini 就绪、处理 exit 12/15 的一次自动恢复 |
 | `gemlatch_doctor` | 10 项体检：文件、网关 health、代理、安全边界、tools/list 注解、隧道、公网探活（可选）、CDP/登录态、无恶意 approve-agent、配置一致 |
