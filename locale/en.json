@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-gemlatch — GemLatch suite",
+    "description": "Install-and-go GemLatch for DSH: auto-download and verify binaries, Cloudflare named tunnel setup, managed stack with watchdog, settings page, doctor and Gemini delegate tools.",
+    "detail": "docs/DETAIL.md"
+  }
+}

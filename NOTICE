@@ -1,0 +1,21 @@
+NOTICE
+
+dsh-gemlatch (this repository) is an independent DeepSeek Harness plugin, licensed under the MIT License (see LICENSE).
+
+At runtime it downloads unmodified third-party executables from their official GitHub releases:
+
+  * gemlatch.exe (DicSeek/gemlatch, v0.6.5) — licensed under GPL-3.0-or-later.
+    https://github.com/DicSeek/gemlatch
+    Downloaded from https://github.com/DicSeek/gemlatch/releases/download/v0.6.5/gemlatch-v0.6.5-windows-x86_64.zip
+    SHA-256 is verified against the release's SHA256SUMS.txt.
+
+  * cloudflared.exe (Cloudflare, 2026.12.0) — licensed under Apache-2.0.
+    https://github.com/cloudflare/cloudflared
+    Downloaded from https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-windows-amd64.exe
+    SHA-256: d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba
+
+  * templates/allowlist.toml is copied from the official gemlatch v0.6.5 release package.
+
+These third-party components are not bundled in this repository and remain under their own licenses.
+This plugin is not affiliated with or endorsed by Google, Cloudflare, DeepSeek, or the gemlatch authors.
+Gemini and Google are trademarks of Google LLC.

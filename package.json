@@ -1,0 +1,62 @@
+{
+  "name": "dsh-gemlatch",
+  "version": "1.0.0",
+  "description": "Install-and-go GemLatch for DeepSeek Harness: guided first-run setup (downloads, key, allowlist, Cloudflare named tunnel), a settings page, managed gateway/proxy/tunnel watchdog, 10-point doctor and exit-code-aware Gemini delegate.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cpt-Ryo/dsh-gemlatch.git"
+  },
+  "homepage": "https://github.com/Cpt-Ryo/dsh-gemlatch#readme",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "gemlatch",
+    "gemini",
+    "mcp"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cli.mjs",
+    "lib/*.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "templates",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.0"
+  },
+  "icon": "./icon.svg"
+}

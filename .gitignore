@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+*.log
+secret.key
+.runtime/
+.DS_Store

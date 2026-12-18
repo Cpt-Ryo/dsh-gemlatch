@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "dsh-gemlatch — GemLatch 托管插件",
+    "description": "一键安装的 GemLatch：自动下载校验、Cloudflare 命名隧道、浏览器看门狗、设置面板、体检与 Gemini 派单。",
+    "detail": "docs/DETAIL.md"
+  }
+}
