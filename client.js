@@ -16,17 +16,18 @@ window.__ModuleLoader__.load({
     ];
 
     const ADVANCED_FIELDS = [
+      { key: "enableTunnel", label: "启用 Cloudflare 公网隧道 (enableTunnel)", hint: "默认开启（Gemini 网页版需要公网 HTTPS）。仅在本机调试或自建反向代理时关闭；关闭后跳过 Cloudflare 配置，endpoint 变为 http://127.0.0.1:<proxyPort>/mcp/<key>。", kind: "boolean" },
       { key: "tunnelName", label: "Cloudflare 隧道名 (tunnelName)", hint: "默认 gemlatch；首次 provision 时用这个名字创建/复用命名隧道。", kind: "text" },
-      { key: "proxyPort", label: "本地代理端口 (proxyPort)", hint: "默认 3006。cloudflared 的 ingress 指向这个端口。", kind: "number" },
-      { key: "gatewayPort", label: "gemlatch 网关端口 (gatewayPort)", hint: "默认 3007。", kind: "number" },
-      { key: "cdpPort", label: "浏览器调试端口 (cdpPort)", hint: "默认 9222。", kind: "number" },
+      { key: "proxyPort", label: "本地代理端口 (proxyPort)", hint: "默认 3006（1–65535）。cloudflared 的 ingress 指向这个端口。", kind: "number", min: 1, max: 65535 },
+      { key: "gatewayPort", label: "gemlatch 网关端口 (gatewayPort)", hint: "默认 3007（1–65535）。", kind: "number", min: 1, max: 65535 },
+      { key: "cdpPort", label: "浏览器调试端口 (cdpPort)", hint: "默认 9222（1–65535）。", kind: "number", min: 1, max: 65535 },
       { key: "browserExe", label: "浏览器可执行文件 (browserExe)", hint: "留空则自动探测 Chrome / Edge。", kind: "text" },
       { key: "browserProfileDir", label: "浏览器配置目录 (browserProfileDir)", hint: "留空 = 当前用户 LocalAppData\\gemlatch-chrome-profile。", kind: "text" },
       { key: "watchdogEnabled", label: "看门狗自动重启", hint: "网关或隧道意外退出时自动拉起。", kind: "boolean" },
-      { key: "watchdogIntervalMs", label: "看门狗间隔 (ms)", hint: "默认 15000。", kind: "number" },
-      { key: "watchdogMaxRestarts", label: "看门狗最大重启次数", hint: "默认 5。", kind: "number" },
+      { key: "watchdogIntervalMs", label: "看门狗间隔 (ms)", hint: "默认 15000（3000–300000）。", kind: "number", min: 3000, max: 300000 },
+      { key: "watchdogMaxRestarts", label: "看门狗最大重启次数", hint: "默认 5（0–50）。", kind: "number", min: 0, max: 50 },
       { key: "gemlatchDir", label: "GemLatch 数据目录 (gemlatchDir)", hint: "留空则自动探测：D:\\GemLatch、C:\\GemLatch、~/GemLatch、~/.gemlatch；都不存在时用 ~/GemLatch。", kind: "text" },
-      { key: "tunnelId", label: "隧道 UUID (tunnelId)", hint: "留空则从 cloudflared 配置自动读取。一般不用填。", kind: "text" },
+      { key: "tunnelId", label: "隧道 UUID (tunnelId)", hint: "留空则从插件托管的 cloudflared 配置自动读取。一般不用填。", kind: "text" },
     ];
 
     function styles() {
@@ -46,7 +47,13 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function typeOf(field) { return field.kind === "number" ? "number" : field.kind === "boolean" ? "boolean" : "string"; }
+    function parseBoundedInt(raw, min, max) {
+      const text = String(raw == null ? "" : raw).trim();
+      if (!/^-?\d+$/.test(text)) return null;
+      const n = Number(text);
+      if (!Number.isSafeInteger(n) || n < min || n > max) return null;
+      return n;
+    }
 
     function GemLatchConfigPage(props) {
       if (props.view === "summary") {
@@ -101,8 +108,10 @@ window.__ModuleLoader__.load({
           if (!field) return;
           let v = draft[key];
           if (field.kind === "number") {
-            const n = Number(v);
-            if (!Number.isFinite(n) || Math.floor(n) !== n || n < 0) { invalid.push(key); return; }
+            const min = typeof field.min === "number" ? field.min : 0;
+            const max = typeof field.max === "number" ? field.max : Number.MAX_SAFE_INTEGER;
+            const n = parseBoundedInt(v, min, max);
+            if (n === null) { invalid.push(key + " (" + min + "-" + max + ")"); return; }
             v = n;
           } else if (field.kind === "boolean") {
             v = Boolean(v);
@@ -112,7 +121,7 @@ window.__ModuleLoader__.load({
           ops.push({ op: "set", path: [key], value: v });
         });
         if (invalid.length) {
-          setError("这些字段需要整数：" + invalid.join(", "));
+          setError("请填写有效范围内的整数：" + invalid.join("、"));
           return;
         }
         if (!ops.length) {

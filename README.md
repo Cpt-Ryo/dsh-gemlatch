@@ -30,7 +30,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.7/dsh-gemlatch-1.0.7.tgz`
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.8/dsh-gemlatch-1.0.8.tgz`
    （也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件，再填本地绝对路径。）
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用会在后台下载 `gemlatch.exe`（v0.6.5，约 19 MB）和 `cloudflared.exe`（2026.12.0，约 56 MB）到 `%USERPROFILE%\GemLatch`，校验 SHA-256，并生成 `allowlist.toml`、`secret.key`。
 
@@ -51,7 +51,7 @@
 2. **让助手自动初始化**：在 DSH 对话里说：
    > 调用 gemlatch_setup 的 auto 动作初始化 GemLatch。
    
-   它会检查/补齐本地文件 → 若还没授权就打开 Cloudflare 授权页（选择域名所在 zone → Authorize；浏览器没弹出时，返回结果里带有可点的登录 URL）→ 创建名为 `<tunnelName>` 的 Cloudflare 隧道（同名隧道只有在**本机持有其凭据文件**时才会复用）→ 写 DNS CNAME（使用 `--overwrite-dns`，改 hostname 会覆盖旧记录）→ 生成 `%USERPROFILE%\.cloudflared\config.yml` → 启动网关 / 代理 / 隧道，打开浏览器并等 Gemini 就绪。完成后它会返回 **endpoint**（`https://<hostname>/mcp/<43 位密钥>`）。
+   它会检查/补齐本地文件 → 若还没授权就打开 Cloudflare 授权页（选择域名所在 zone → Authorize；浏览器没弹出时，返回结果里带有可点的登录 URL）→ 创建名为 `<tunnelName>` 的 Cloudflare 隧道（同名隧道只有在**本机持有其凭据文件**时才会复用）→ 写 DNS CNAME（使用 `--overwrite-dns`，改 hostname 会覆盖旧记录）→ 在 `<gemlatchDir>\cloudflared.yml` 生成插件专属隧道配置（绝不修改未托管的全局 `~/.cloudflared/config.yml`）→ 启动网关 / 代理 / 隧道，打开浏览器并等 Gemini 就绪。完成后它会返回 **endpoint**（`https://<hostname>/mcp/<43 位密钥>`）。
 3. **登录 Gemini**：在它打开的浏览器里登录 Google 账号（只用一次）。
 4. **注册 MCP App**：打开 `https://gemini.google.com/devmode` → Developer Mode → 新建 Custom MCP App：
    - 名称：填 `mention` 的值（默认 `Gemlatch`）
@@ -68,7 +68,8 @@
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `hostname` | 空（会自动读 `~/.cloudflared/config.yml` 检测） | 对外域名，例如 `gemini.example.com` |
+| `hostname` | 空（仅从本插件托管的 `cloudflared.yml` 自动读取） | 对外域名，例如 `gemini.example.com`（关闭 `enableTunnel` 时可留空） |
+| `enableTunnel` | `true` | 是否启用 Cloudflare 公网隧道；关闭后跳过 Cloudflare 配置，使用本地 `http://127.0.0.1:<proxyPort>/mcp/<key>` |
 | `workspace` | 空（首次设置必填） | Gemini 能读写的根目录。只接受你明确填写的已存在文件夹，**不会**再回退到 DSH profile 的当前目录 |
 | `mention` | `Gemlatch` | Gemini Developer Mode 里 MCP App 的名字，用于 `--mention` |
 | `uiMode` | `task` | `task`（推荐）或 `chat` |

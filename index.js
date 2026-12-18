@@ -3,12 +3,13 @@ import { normalizeConfig, normalizeHostname } from "./lib/config.mjs";
 import { getSetupGuide } from "./lib/cua-guides.mjs";
 import { dispatchDelegate } from "./lib/dispatcher.mjs";
 import { runDoctor } from "./lib/doctor.mjs";
-import { GemLatchSupervisor } from "./lib/supervisor.mjs";
+import { GemLatchSupervisor, isStartResultOk } from "./lib/supervisor.mjs";
 import {
   ensureLocalAssets,
   inspectSetup,
   nextActionText,
   cloudflareLogin,
+  cancelCloudflareLogin,
   provisionCloudflare,
   probeCdp,
 } from "./lib/bootstrap.mjs";
@@ -112,13 +113,6 @@ export function apply(ctx, rawConfig) {
     const masked = st.endpoint ? maskEndpoint(st.endpoint) : "";
     return { ...st, endpoint: masked, endpointMasked: masked, endpointRedacted: Boolean(st.endpoint) };
   };
-  const stackStartedOk = (started, cfg) => {
-    if (!started || started.busy === true) return false;
-    const good = new Set(["started", "already-owned", "external"]);
-    if (!good.has(started.gateway) || !good.has(started.proxy)) return false;
-    if (cfg.enableTunnel && !good.has(started.tunnel)) return false;
-    return true;
-  };
   async function doAuto() {
     refresh();
     const assets = await ensureLocalAssets(config, (m) => log("bootstrap-asset", { message: m }));
@@ -167,13 +161,15 @@ export function apply(ctx, rawConfig) {
     if (report.stage === "ready") {
       const started = await supervisor.start("setup-auto");
       report.start = started;
-      const stackOk = stackStartedOk(started, config);
+      const stackOk = isStartResultOk(started, config);
       report.ok = report.ok && stackOk;
       report.actions.push(stackOk ? "started managed stack" : "stack start did not complete");
-      if (config.enableBrowserAutoLaunch) {
+      if (stackOk && config.enableBrowserAutoLaunch) {
         report.browser = await supervisor.ensureBrowserCdp();
-        if (report.browser !== "missing-browser") {
-          report.geminiReady = await supervisor.waitGeminiReady(30000);
+        if (report.browser === "launched" || report.browser === "already-open") {
+          report.geminiReady = await supervisor.waitGeminiReady(30000, { notLoggedInGraceProbes: 3 });
+        } else {
+          report.geminiReady = false;
         }
       }
       report.supervisor = supervisor.status();
@@ -196,7 +192,9 @@ export function apply(ctx, rawConfig) {
     refresh();
     const browser = await supervisor.ensureBrowserCdp();
     let ready = false;
-    if (browser !== "missing-browser") ready = await supervisor.waitGeminiReady(30000);
+    if (browser === "launched" || browser === "already-open") {
+      ready = await supervisor.waitGeminiReady(30000, { notLoggedInGraceProbes: 3 });
+    }
     const probe = await probeCdp(config);
     return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
   }
@@ -252,7 +250,7 @@ export function apply(ctx, rawConfig) {
       if (restart) {
         const applied = await applySavedConfig("config-updated", true);
         st = applied.st;
-        restarted = Boolean(applied.started && applied.started.busy !== true);
+        restarted = isStartResultOk(applied.started, config);
       }
       return {
         ok: true,
@@ -290,7 +288,7 @@ export function apply(ctx, rawConfig) {
         async execute(args) {
           refresh();
           if (args.action === "url") {
-            return jsonSafe({ hostname: config.hostname, endpoint: supervisor.endpoint() });
+            return jsonSafe({ hostname: config.hostname, enableTunnel: config.enableTunnel, endpoint: supervisor.endpoint() });
           }
           if (args.action === "ensure_browser") {
             return jsonSafe({ browser: await supervisor.ensureBrowserCdp(), cdpPort: config.cdpPort });
@@ -474,7 +472,10 @@ export function apply(ctx, rawConfig) {
         }
       })();
     }
-    return () => supervisor.stop();
+    return () => {
+      cancelCloudflareLogin();
+      return supervisor.stop();
+    };
   }, "dsh-gemlatch: managed stack lifecycle");
 
   for (const def of buildTools()) {
