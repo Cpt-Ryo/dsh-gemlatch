@@ -30,7 +30,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.6/dsh-gemlatch-1.0.6.tgz`
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.7/dsh-gemlatch-1.0.7.tgz`
    （也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件，再填本地绝对路径。）
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用会在后台下载 `gemlatch.exe`（v0.6.5，约 19 MB）和 `cloudflared.exe`（2026.12.0，约 56 MB）到 `%USERPROFILE%\GemLatch`，校验 SHA-256，并生成 `allowlist.toml`、`secret.key`。
 

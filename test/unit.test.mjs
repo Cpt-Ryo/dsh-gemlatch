@@ -147,3 +147,9 @@ test("enableTunnel=false stages ready without Cloudflare files or authorization 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("package.json ships schemastery as a regular runtime dependency (DSH installs plugins in an isolated pnpm project)", () => {
+  const pj = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(pj.dependencies["@deepseek-ai/schemastery"], /^\^?3\.20\./);
+  assert.equal(pj.peerDependencies?.["@deepseek-ai/schemastery"], undefined);
+});
