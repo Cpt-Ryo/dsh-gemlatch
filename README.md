@@ -30,7 +30,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.5/dsh-gemlatch-1.0.5.tgz`
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.6/dsh-gemlatch-1.0.6.tgz`
    （也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件，再填本地绝对路径。）
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用会在后台下载 `gemlatch.exe`（v0.6.5，约 19 MB）和 `cloudflared.exe`（2026.12.0，约 56 MB）到 `%USERPROFILE%\GemLatch`，校验 SHA-256，并生成 `allowlist.toml`、`secret.key`。
 
@@ -45,7 +45,7 @@
 
 1. **填设置**：DSH → 插件 → dsh-gemlatch → **配置 / Configure**：
    - `hostname`：例如 `gemini.example.com`（你是 Cloudflare 域名的 zone 下的一枚子域名，不要带 `https://`）
-   - `workspace`：授权 Gemini 读写的目录（例如 `D:\Workspacce`）
+   - `workspace`：授权 Gemini 读写的目录（例如 `D:\MyProject`）
    - `mention`：给 Gemini 里 MCP App 起的名字，默认 `Gemlatch`；如果你要中文/自定义名字，改它
    - 其余默认即可，点「保存」。
 2. **让助手自动初始化**：在 DSH 对话里说：
@@ -96,6 +96,8 @@
 | `gemlatch_setup_guide` | 旧版 Developer Mode schema 同步 / 一次性 Always allow 预热指南（含 CUA 配方） |
 
 日常你只需要在对话里说「用 GemLatch 问 Gemini：……」；助手会调 `gemlatch_delegate`。
+
+> 普通状态/配置/未就绪报错里的 `endpoint` 只显示密钥前 4 位和长度（防止口令写入日志）。需要完整 URL 时用 `gemlatch_setup action=guide` 或 `gemlatch_stack action=url`，只把它贴进 Gemini 的 Developer Mode，不要外传。
 
 ## 它如何工作
 

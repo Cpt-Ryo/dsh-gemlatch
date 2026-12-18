@@ -90,26 +90,54 @@ export function apply(ctx, rawConfig) {
     const out = {
       ok: true,
       stage: st.stage,
-      setup: st,
+      setup: maskSetup(st, false),
       supervisor: supervisor.status(),
       nextAction: nextActionText(st.stage, config, st.endpoint),
     };
     return out;
   }
 
+  const maskEndpoint = (endpoint) => {
+    const text = String(endpoint || "");
+    if (!text) return "";
+    const at = text.indexOf("/mcp/");
+    if (at < 0) return "[redacted endpoint]";
+    const key = text.slice(at + 5);
+    return text.slice(0, at + 5) + key.slice(0, 4) + "...(" + key.length + "B)";
+  };
+  // The endpoint contains the 43-char secret key. Never echo it from bare status or
+  // error responses; only guide/url (and a fully started auto run) may reveal it.
+  const maskSetup = (st, reveal = false) => {
+    if (!st || reveal) return st;
+    const masked = st.endpoint ? maskEndpoint(st.endpoint) : "";
+    return { ...st, endpoint: masked, endpointMasked: masked, endpointRedacted: Boolean(st.endpoint) };
+  };
+  const stackStartedOk = (started, cfg) => {
+    if (!started || started.busy === true) return false;
+    const good = new Set(["started", "already-owned", "external"]);
+    if (!good.has(started.gateway) || !good.has(started.proxy)) return false;
+    if (cfg.enableTunnel && !good.has(started.tunnel)) return false;
+    return true;
+  };
   async function doAuto() {
     refresh();
     const assets = await ensureLocalAssets(config, (m) => log("bootstrap-asset", { message: m }));
     refresh();
     let st = await inspectSetup(config);
-    const report = { assets, stage: st.stage, actions: [], setup: st, ok: !(assets && assets.errors && assets.errors.length) };
+    const report = {
+      assets,
+      stage: st.stage,
+      actions: [],
+      setup: maskSetup(st, false),
+      ok: !(assets && assets.errors && assets.errors.length),
+    };
     if (st.stage === "cloudflare_login") {
       const login = await cloudflareLogin(config, 15000);
       report.actions.push("started cloudflared tunnel login (browser authorization)");
       report.login = login;
       if (login && login.authorized) {
         st = await inspectSetup(config);
-        report.setup = st;
+        report.setup = maskSetup(st, false);
         report.stage = st.stage;
       } else {
         report.nextAction = nextActionText(st.stage, config, st.endpoint);
@@ -127,7 +155,7 @@ export function apply(ctx, rawConfig) {
       if (p && p.ok) {
         refresh();
         st = await inspectSetup(config);
-        report.setup = st;
+        report.setup = maskSetup(st, false);
         report.stage = st.stage;
       }
       if (report.stage !== "ready") {
@@ -139,7 +167,9 @@ export function apply(ctx, rawConfig) {
     if (report.stage === "ready") {
       const started = await supervisor.start("setup-auto");
       report.start = started;
-      report.actions.push("started managed stack");
+      const stackOk = stackStartedOk(started, config);
+      report.ok = report.ok && stackOk;
+      report.actions.push(stackOk ? "started managed stack" : "stack start did not complete");
       if (config.enableBrowserAutoLaunch) {
         report.browser = await supervisor.ensureBrowserCdp();
         if (report.browser !== "missing-browser") {
@@ -147,10 +177,15 @@ export function apply(ctx, rawConfig) {
         }
       }
       report.supervisor = supervisor.status();
-      report.endpoint = st.endpoint;
-      report.nextAction = st.endpoint
-        ? "Infrastructure is running. Register this endpoint as a Gemini Developer Mode Custom MCP App (name = mention): " + st.endpoint
-        : nextActionText("ready", config, st.endpoint);
+      report.setup = maskSetup(st, stackOk);
+      report.endpoint = stackOk ? st.endpoint : maskEndpoint(st.endpoint);
+      if (!stackOk) {
+        report.nextAction = "Stack did not start cleanly (start=" + JSON.stringify(started) + "). Check gemlatch_stack action=status / gemlatch_doctor, resolve the port conflict or missing file, then retry gemlatch_setup action=auto.";
+      } else {
+        report.nextAction = st.endpoint
+          ? "Infrastructure is running. Register this endpoint as a Gemini Developer Mode Custom MCP App (name = mention): " + st.endpoint
+          : nextActionText("ready", config, st.endpoint);
+      }
       return report;
     }
     report.nextAction = nextActionText(report.stage, config, st.endpoint);
@@ -224,7 +259,7 @@ export function apply(ctx, rawConfig) {
         saved: next,
         restarted,
         stage: st.stage,
-        setup: st,
+        setup: maskSetup(st, false),
         supervisor: supervisor.status(),
         nextAction: nextActionText(st.stage, config, st.endpoint),
       };
@@ -324,7 +359,7 @@ export function apply(ctx, rawConfig) {
               ok: false,
               needsSetup: true,
               stage: st.stage,
-              setup: st,
+              setup: maskSetup(st, false),
               nextAction: nextActionText(st.stage, config, st.endpoint),
               hint: "Call gemlatch_setup with action=auto, then follow its nextAction instructions.",
             });
