@@ -25,16 +25,21 @@
 
 ## 安装
 
-### 方式 A：从 GitHub 仓库安装（推荐）
+> 最省事的方式是下面的「方式 A」：把 Release 的 .tgz 直链填进 DSH 的「添加插件」，不需要本机安装 git。
+
+### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch`
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.3/dsh-gemlatch-1.0.3.tgz`
+   （也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件，再填本地绝对路径。）
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用会在后台下载 `gemlatch.exe`（v0.6.5，约 19 MB）和 `cloudflared.exe`（2026.12.0，约 56 MB）到 `%USERPROFILE%\GemLatch`，校验 SHA-256，并生成 `allowlist.toml`、`secret.key`。
 
-### 方式 B：从 .tgz 安装（没有 git 时）
+### 方式 B：从 GitHub 仓库地址安装（本机必须先有 git）
 
-1. 到 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载 `dsh-gemlatch-1.0.2.tgz`（或者自己执行 `pnpm pack`）。
-2. 在 DSH 添加插件时填这个 tgz 的本地绝对路径，或它的 https 地址。
+1. 确认 `git --version` 可用（DSH 的 GitHub 仓库安装依赖 git，没有 git 请用方式 A）。
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch`
+
+> **同一个 Cloudflare 账号要装第二台电脑？** 每台电脑用各自独立的子域名与隧道名：新电脑请把 `hostname` 设为尚未占用的子域名（例如 `gemlatch2.example.com`），把 `tunnelName` 设为新名字（例如 `gemlatch-pc2`）。两台机器不要共用同一个 hostname，也不能在没有本机凭据的情况下复用另一台机器的同名隧道。
 
 ## 首次一次性设置（约 3 分钟）
 
@@ -46,7 +51,7 @@
 2. **让助手自动初始化**：在 DSH 对话里说：
    > 调用 gemlatch_setup 的 auto 动作初始化 GemLatch。
    
-   它会检查/补齐本地文件 → 打开 Cloudflare 授权页（选择域名所在 zone → Authorize）→ 自动创建（或复用）名为 `gemlatch` 的 Cloudflare 隧道、写 DNS CNAME、生成 `%USERPROFILE%\.cloudflared\config.yml` → 启动网关 / 代理 / 隧道，打开浏览器并等 Gemini 就绪。完成后它会返回 **endpoint**（`https://<hostname>/mcp/<43 位密钥>`）。
+   它会检查/补齐本地文件 → 若还没授权就打开 Cloudflare 授权页（选择域名所在 zone → Authorize；浏览器没弹出时，返回结果里带有可点的登录 URL）→ 创建名为 `<tunnelName>` 的 Cloudflare 隧道（同名隧道只有在**本机持有其凭据文件**时才会复用）→ 写 DNS CNAME（使用 `--overwrite-dns`，改 hostname 会覆盖旧记录）→ 生成 `%USERPROFILE%\.cloudflared\config.yml` → 启动网关 / 代理 / 隧道，打开浏览器并等 Gemini 就绪。完成后它会返回 **endpoint**（`https://<hostname>/mcp/<43 位密钥>`）。
 3. **登录 Gemini**：在它打开的浏览器里登录 Google 账号（只用一次）。
 4. **注册 MCP App**：打开 `https://gemini.google.com/devmode` → Developer Mode → 新建 Custom MCP App：
    - 名称：填 `mention` 的值（默认 `Gemlatch`）
@@ -64,13 +69,13 @@
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `hostname` | 空（会自动读 `~/.cloudflared/config.yml` 检测） | 对外域名，例如 `gemini.example.com` |
-| `workspace` | 空 → DSH 进程当前目录 | Gemini 能读写的根目录，请填你想授权的文件夹 |
+| `workspace` | 空（首次设置必填） | Gemini 能读写的根目录。只接受你明确填写的已存在文件夹，**不会**再回退到 DSH profile 的当前目录 |
 | `mention` | `Gemlatch` | Gemini Developer Mode 里 MCP App 的名字，用于 `--mention` |
 | `uiMode` | `task` | `task`（推荐）或 `chat` |
 | `webModel` | `Neon` | 必须和 Gemini 页面实际选择的模型一致 |
 | `autoStart` | `true` | DSH 启动时自动拉起全部组件 |
 | `enableBrowserAutoLaunch` | `true` | 自动拉起 Edge/Chrome（独立配置目录）并等待 Gemini 输入框就绪 |
-| `tunnelName` | `gemlatch` | Cloudflare 命名隧道名，首次 provision 时创建/复用 |
+| `tunnelName` | `gemlatch` | Cloudflare 命名隧道名；每台电脑请用不同名字（字母/数字/`-`/`_`，1–64 位） |
 | `proxyPort` / `gatewayPort` / `cdpPort` | 3006 / 3007 / 9222 | 本地端口 |
 | `browserExe` | 自动探测 | 可填 `msedge.exe` 或 `chrome.exe` 的绝对路径 |
 | `browserProfileDir` | `%LOCALAPPDATA%\gemlatch-chrome-profile` | 用于 Gemini 的浏览器 profile（登录态放这里） |
@@ -78,7 +83,7 @@
 | `watchdogEnabled` / `watchdogIntervalMs` / `watchdogMaxRestarts` | true / 15000 / 5 | 看门狗自动重启 |
 | `tunnelId` | 空（自动读 cloudflared 配置） | 隧道 UUID，一般不用填 |
 
-改了 `hostname` / 端口等网络设置后，让助手调用 `gemlatch_stack action=restart`（或重启 DSH）让整套链路使用新值。
+保存后插件约 2 秒内自动发现设置变化并 `stop` 旧链路；若 hostname、proxyPort、tunnelName 或 tunnelId 变了，会先重新生成 cloudflared 配置 / DNS，再在状态为 ready 时自动重新启动，无需手动 `restart`。若自动流程卡住，再让助手调用 `gemlatch_setup action=auto`。
 
 ## 工具
 
@@ -133,11 +138,13 @@ Gemini Web  ──HTTPS──>  Cloudflare 边缘  ──>  cloudflared 命名�
 
 - **安装时提示 git 相关错误**：安装 git 后重试，或用 Release 的 .tgz 地址安装。
 - **`gemlatch_setup` 返回 `stage: "set_hostname"`**：去插件设置填 `hostname` 并保存。
+- **`stage: "set_workspace"`**：去插件设置填一个已存在、愿意授权给 Gemini 的文件夹路径（如 `D:\MyProject`）并保存。插件不再把 DSH 的 profile 当前目录当成默认工作区。
+- **`tunnel-credentials-missing` / `tunnel-name-invalid`**：同账号的另一台机器已有同名隧道但本机没有它的凭据。把 `tunnelName` 与 `hostname` 都换成一个新的（见上方「第二台电脑」提示），再调 `gemlatch_setup action=auto`。
 - **`stage: "cloudflare_login"`**：看 Cloudflare 授权页有没有弹出来（被拦就去浏览器窗口里完成）；完成后再次调用 `auto`。
 - **`stage: "cloudflare_provision"`**：再调 `auto` 即可（或 `provision`）。
 - **Gemini 页面打不开 / 账号不符合**：见上方硬性前提；地区、语言、账号类型不对 Gemini 会拒绝开启 Developer Mode。
 - **每次重启都要重新授权？** 不会。固定 `hostname` 使 Gemini 里同一个 Custom MCP App 的 Always allow 得以保留。
-- **改设置后没生效**：调 `gemlatch_stack action=restart` 或重启 DSH。
+- **改设置后没生效**：等 3–5 秒；如果仍不行，查看 `gemlatch_setup action=status` 的 `stage`（可能要补 `workspace`/`hostname`），再调 `gemlatch_setup action=auto`。
 
 ## 卸载
 
@@ -156,7 +163,12 @@ lib/dispatcher.mjs  gemlatch delegate 退出码状态机
 lib/config.mjs      配置归一化与探测
 lib/cua-guides.mjs  Gemini Developer Mode / Always allow 指南
 templates/allowlist.toml  官方默认 allowlist 模板（shell_exec 关闭）
+test/unit.test.mjs  单元测试：hostname 校验、显式路径、配置匹配
 ```
+
+## 开发验证
+
+在仓库根目录运行 `npm test`（或 `node --test test/unit.test.mjs`）。
 
 ## 许可
 

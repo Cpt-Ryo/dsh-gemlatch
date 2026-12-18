@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const MAIN_FIELDS = [
       { key: "hostname", label: "公网域名 (hostname)", hint: "你在 Cloudflare 托管的一枚子域名，例如 gemini.example.com。插件用它 + secret.key 生成 MCP URL。", kind: "text", placeholder: "gemini.example.com" },
-      { key: "workspace", label: "工作区目录 (workspace)", hint: "Gemini 只能在这个目录及其子目录中读写。建议填你要处理的文件夹，例如 D:\\\\Workspacce。", kind: "text", placeholder: "D:\\\\Workspacce" },
+      { key: "workspace", label: "工作区目录 (workspace)", hint: "Gemini 只能在这个目录及其子目录中读写。请填一个已存在、你愿意授权给它读写的文件夹，例如 D:/MyProject。", kind: "text", placeholder: "D:/MyProject" },
       { key: "mention", label: "Gemini App 名称 (mention)", hint: "在 Gemini Developer Mode 里给 MCP App 起的名字，要和 @ 提及一致。默认 Gemlatch。", kind: "text", placeholder: "Gemlatch" },
       { key: "uiMode", label: "Gemini 界面模式 (uiMode)", hint: "task = 任务模式（默认，运行更稳）；chat = 普通对话。", kind: "select", options: [{ value: "task", label: "task（推荐）" }, { value: "chat", label: "chat" }] },
       { key: "webModel", label: "模型 (webModel)", hint: "Neon（默认）或 Pro。须和 Gemini 页面实际选择的模型一致。", kind: "text", placeholder: "Neon" },
@@ -126,9 +126,9 @@ window.__ModuleLoader__.load({
           setSaving(false);
           if (ok) {
             setDraft({});
-            setMessage("已保存。hostname / 端口等网络配置在下一次启动栈或重载插件时生效（可让助手调用 gemlatch_stack action=restart）。");
+            setMessage("已保存。插件会在几秒内自动按新配置重启链路（hostname/端口等变化会先重新生成 cloudflared 配置）。");
           } else {
-            setError("保存被拒绝。请检查字段值（端口 1-65535，主机名不能为空等）。");
+            setError("保存被拒绝。请检查字段值（端口 1-65535；hostname 必须是形如 gemini.example.com 的 DNS 名称）。");
           }
         }).catch(function (err) {
           setSaving(false);

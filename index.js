@@ -1,5 +1,5 @@
 import z from "@deepseek-ai/schemastery";
-import { normalizeConfig } from "./lib/config.mjs";
+import { normalizeConfig, normalizeHostname } from "./lib/config.mjs";
 import { getSetupGuide } from "./lib/cua-guides.mjs";
 import { dispatchDelegate } from "./lib/dispatcher.mjs";
 import { runDoctor } from "./lib/doctor.mjs";
@@ -102,16 +102,21 @@ export function apply(ctx, rawConfig) {
     const assets = await ensureLocalAssets(config, (m) => log("bootstrap-asset", { message: m }));
     refresh();
     let st = await inspectSetup(config);
-    const report = { assets, stage: st.stage, actions: [], setup: st, ok: true };
+    const report = { assets, stage: st.stage, actions: [], setup: st, ok: !(assets && assets.errors && assets.errors.length) };
     if (st.stage === "cloudflare_login") {
       const login = await cloudflareLogin(config, 15000);
       report.actions.push("started cloudflared tunnel login (browser authorization)");
       report.login = login;
-      report.stage = st.stage;
-      report.nextAction = nextActionText(st.stage, config, st.endpoint);
-      return report;
+      if (login && login.authorized) {
+        st = await inspectSetup(config);
+        report.setup = st;
+        report.stage = st.stage;
+      } else {
+        report.nextAction = nextActionText(st.stage, config, st.endpoint);
+        return report;
+      }
     }
-    if (st.stage === "set_hostname") {
+    if (st.stage === "set_workspace" || st.stage === "set_hostname") {
       report.nextAction = nextActionText(st.stage, config, st.endpoint);
       return report;
     }
@@ -127,7 +132,7 @@ export function apply(ctx, rawConfig) {
       }
       if (report.stage !== "ready") {
         report.ok = Boolean(p && p.ok);
-        report.nextAction = nextActionText(report.stage, config, st.endpoint);
+        report.nextAction = p && p.hint ? p.hint + (p.detail ? " " + p.detail : "") : nextActionText(report.stage, config, st.endpoint);
         return report;
       }
     }
@@ -163,6 +168,28 @@ export function apply(ctx, rawConfig) {
 
   let settingsFormSaving = false;
 
+  // Settings changed (through the Configure form or gemlatch_setup configure).
+  // Stop the old stack, re-provision when hostname/port/tunnel changed, then start
+  // only when the setup state machine says the pipeline is actually usable.
+  async function applySavedConfig(reason, forceStart) {
+    await supervisor.stop();
+    refresh();
+    let st = await inspectSetup(config);
+    if (st.stage === "cloudflare_provision") {
+      const p = await provisionCloudflare(config);
+      log("config-change-provision", { reason, ok: Boolean(p && p.ok), error: p && p.error });
+      if (p && p.ok) {
+        refresh();
+        st = await inspectSetup(config);
+      }
+    }
+    let started = null;
+    if (st.stage === "ready" && (forceStart || config.autoStart)) {
+      started = await supervisor.start(reason);
+    }
+    return { st, started };
+  }
+
   async function doConfigure(patch, restart = true) {
     refresh();
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -174,6 +201,7 @@ export function apply(ctx, rawConfig) {
       if (allowed.has(key)) next[key] = value;
     }
     if (Object.keys(next).length === 0) return { ok: false, error: "no recognised config fields in patch" };
+    if (Object.prototype.hasOwnProperty.call(next, "hostname")) next.hostname = normalizeHostname(next.hostname);
     const editor = ctx.get("configEditor");
     const entry = ctx.fiber && ctx.fiber.entry;
     if (!editor || typeof editor.edit !== "function" || !entry) {
@@ -185,13 +213,12 @@ export function apply(ctx, rawConfig) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       refresh();
       let restarted = false;
+      let st = await inspectSetup(config);
       if (restart) {
-        await supervisor.stop();
-        refresh();
-        const started = await supervisor.start("config-updated");
-        restarted = Boolean(started && started.busy !== true);
+        const applied = await applySavedConfig("config-updated", true);
+        st = applied.st;
+        restarted = Boolean(applied.started && applied.started.busy !== true);
       }
-      const st = await inspectSetup(config);
       return {
         ok: true,
         saved: next,
@@ -439,12 +466,7 @@ export function apply(ctx, rawConfig) {
       reconfiguring = true;
       try {
         log("settings-changed", { reason: "volatile settings form" });
-        await supervisor.stop();
-        refresh();
-        const st = await inspectSetup(config);
-        if (config.autoStart && st.stage === "ready") {
-          await supervisor.start("settings-changed");
-        }
+        await applySavedConfig("settings-changed", false);
       } catch (err) {
         log("settings-reconfigure-failed", { err: String(err) });
       } finally {
