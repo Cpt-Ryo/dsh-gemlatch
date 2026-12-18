@@ -161,6 +161,8 @@ export function apply(ctx, rawConfig) {
     return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
   }
 
+  let settingsFormSaving = false;
+
   async function doConfigure(patch, restart = true) {
     refresh();
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -177,26 +179,31 @@ export function apply(ctx, rawConfig) {
     if (!editor || typeof editor.edit !== "function" || !entry) {
       return { ok: false, error: "configEditor is unavailable in this DSH profile" };
     }
-    await editor.edit(entry, (current) => ({ ...current, ...next }));
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    refresh();
-    let restarted = false;
-    if (restart) {
-      await supervisor.stop();
+    settingsFormSaving = true;
+    try {
+      await editor.edit(entry, (current) => ({ ...current, ...next }));
+      await new Promise((resolve) => setTimeout(resolve, 250));
       refresh();
-      const started = await supervisor.start("config-updated");
-      restarted = Boolean(started && started.ok !== false);
+      let restarted = false;
+      if (restart) {
+        await supervisor.stop();
+        refresh();
+        const started = await supervisor.start("config-updated");
+        restarted = Boolean(started && started.busy !== true);
+      }
+      const st = await inspectSetup(config);
+      return {
+        ok: true,
+        saved: next,
+        restarted,
+        stage: st.stage,
+        setup: st,
+        supervisor: supervisor.status(),
+        nextAction: nextActionText(st.stage, config, st.endpoint),
+      };
+    } finally {
+      settingsFormSaving = false;
     }
-    const st = await inspectSetup(config);
-    return {
-      ok: true,
-      saved: next,
-      restarted,
-      stage: st.stage,
-      setup: st,
-      supervisor: supervisor.status(),
-      nextAction: nextActionText(st.stage, config, st.endpoint),
-    };
   }
 
   function buildTools() {
@@ -417,7 +424,7 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => {
     let reconfiguring = false;
     const timer = setInterval(async () => {
-      if (reconfiguring) return;
+      if (reconfiguring || settingsFormSaving) return;
       let before = "";
       let after = "";
       try {

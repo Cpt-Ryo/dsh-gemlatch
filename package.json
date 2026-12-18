@@ -1,6 +1,6 @@
 {
   "name": "dsh-gemlatch",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Install-and-go GemLatch for DeepSeek Harness: guided first-run setup (downloads, key, allowlist, Cloudflare named tunnel), a settings page, managed gateway/proxy/tunnel watchdog, 10-point doctor and exit-code-aware Gemini delegate.",
   "type": "module",
   "license": "MIT",

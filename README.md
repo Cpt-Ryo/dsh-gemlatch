@@ -33,7 +33,7 @@
 
 ### 方式 B：从 .tgz 安装（没有 git 时）
 
-1. 到 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载 `dsh-gemlatch-1.0.1.tgz`（或者自己执行 `pnpm pack`）。
+1. 到 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载 `dsh-gemlatch-1.0.2.tgz`（或者自己执行 `pnpm pack`）。
 2. 在 DSH 添加插件时填这个 tgz 的本地绝对路径，或它的 https 地址。
 
 ## 首次一次性设置（约 3 分钟）
