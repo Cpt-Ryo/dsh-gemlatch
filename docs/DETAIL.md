@@ -18,7 +18,7 @@ Every field of the plugin Config is `.volatile()`, so DSH shows a settings names
 
 ## First run
 
-1. Install the Release tgz URL (no git needed): https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.3/dsh-gemlatch-1.0.3.tgz . The repo URL https://github.com/Cpt-Ryo/dsh-gemlatch only works when git is installed on the machine.
+1. Install the Release tgz URL (no git needed): https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.4/dsh-gemlatch-1.0.4.tgz . The repo URL https://github.com/Cpt-Ryo/dsh-gemlatch only works when git is installed on the machine.
 2. Required one-time settings: `workspace` (an existing folder you authorize; there is no cwd fallback), `hostname` (bare DNS name), optionally `tunnelName` / `mention`. On a second PC use a NEW hostname and tunnelName.
 3. Call `gemlatch_setup action=auto` from a DSH conversation. It unions concurrent asset downloads, validates the pinned SHA-256, starts Cloudflare login (returning the URL when captured), and refuses to reuse a same-named tunnel unless this PC has its credentials JSON. DNS route uses `--overwrite-dns`.
 4. Finish the one-time human steps: Cloudflare login → Google login → register the Custom MCP App in Gemini Developer Mode (see `action=guide`).
