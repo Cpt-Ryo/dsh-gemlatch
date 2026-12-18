@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
       if (!form) {
         return h("p", null, "设置接口不可用：请确认 DSH 已正常加载 dsh-gemlatch 插件。");
       }
-      if (state.status === "loading") {
+      if (!state || state.status === "loading") {
         return h("p", null, "正在读取设置…");
       }
       if (state.status === "unavailable") {
@@ -135,7 +135,7 @@ window.__ModuleLoader__.load({
           setSaving(false);
           if (ok) {
             setDraft({});
-            setMessage("已保存。插件会在几秒内自动按新配置重启链路（hostname/端口等变化会先重新生成 cloudflared 配置）。");
+            setMessage("已保存。若链路正在运行（或开启了 autoStart），插件会在几秒内按新配置重启（hostname/端口等变化会先重新生成 cloudflared 配置）。");
           } else {
             setError("保存被拒绝。请检查字段值（端口 1-65535；hostname 必须是形如 gemini.example.com 的 DNS 名称）。");
           }

@@ -10,8 +10,9 @@ import { buildCloudflaredConfig, cloudflaredConfigMatches, downloadFile, cloudfl
 import { GemLatchSupervisor, staleProcessEntries, sameDirectory, gatewayPortIsOurs, proxyPortIsOurs, isStartResultOk } from "../lib/supervisor.mjs";
 import { runDoctor } from "../lib/doctor.mjs";
 import { resolveDelegateExitCode } from "../lib/dispatcher.mjs";
-import { isLoopbackUrl, parseWindowsProxyServer, toProxyUrl, currentProxySettings, formatFetchError } from "../lib/proxy-fetch.mjs";
+import { isLoopbackUrl, parseWindowsProxyServer, toProxyUrl, currentProxySettings, formatFetchError, redactMcpToken } from "../lib/proxy-fetch.mjs";
 import { startProxy } from "../lib/proxy.mjs";
+import { apply as applyPlugin } from "../index.js";
 
 test("normalizeHostname strips scheme, path, whitespace and trailing dot", () => {
   assert.equal(normalizeHostname(" HTTPS://Example.COM/a?b#c "), "example.com");
@@ -556,5 +557,73 @@ test("proxy forces accept-encoding: identity toward upstream on POST", async () 
     await liveProxy.close();
     upstream.closeAllConnections?.();
     await new Promise((r) => upstream.close(r));
+  }
+});
+
+test("fetch and doctor error text redact the MCP path token", () => {
+  const key = "AbCdEf0123456789_AbCdEf0123456789_AbCdEf012345";
+  assert.equal(redactMcpToken(`POST /mcp/${key} failed`), "POST /mcp/<key> failed");
+  assert.equal(redactMcpToken("https://gemlatch.example.com/mcp/short failed"), "https://gemlatch.example.com/mcp/short failed");
+  const err = Object.assign(new Error(`fetch failed for https://gemlatch.example.com/mcp/${key}`), {
+    cause: { code: "ETIMEDOUT", message: "connect ETIMEDOUT" },
+  });
+  const msg = formatFetchError(err, `https://gemlatch.example.com/mcp/${key}`, null);
+  assert.equal(msg.includes(key), false);
+  assert.match(msg, /\/mcp\/\<key\>/);
+});
+
+test("settings watcher still applies a field change even when a tool handler refreshes config first", { timeout: 9000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-watch-"));
+  const cleanups = [];
+  const tools = {};
+  const ctx = {
+    effect(fn) {
+      const cleanup = fn();
+      if (typeof cleanup === "function") cleanups.push(cleanup);
+    },
+    tools: {
+      register(def) {
+        tools[def.name] = def;
+      },
+    },
+    get() {
+      return undefined;
+    },
+  };
+  const raw = {
+    autoStart: false,
+    gemlatchDir: tmp,
+    workspace: path.join(tmp, "workspace"),
+    logDir: path.join(tmp, "logs"),
+    runtimeDir: path.join(tmp, "runtime"),
+    hostname: "",
+    enableTunnel: false,
+    enableBrowserAutoLaunch: false,
+    watchdogEnabled: false,
+    watchdogIntervalMs: 15000,
+  };
+  fs.mkdirSync(raw.workspace, { recursive: true });
+  try {
+    applyPlugin(ctx, raw);
+    assert.equal(typeof tools.gemlatch_setup.execute, "function");
+    raw.watchdogIntervalMs = 20000;
+    // Simulates any tool handler calling refresh() in the same 2s window as a
+    // form save. The old watcher compared against a snapshot taken after refresh
+    // and silently missed the change.
+    await tools.gemlatch_setup.execute({ action: "status" });
+    const logFile = path.join(raw.logDir, "gemlatch-suite.log");
+    const deadline = Date.now() + 5000;
+    let log = "";
+    while (Date.now() < deadline) {
+      if (fs.existsSync(logFile)) log = fs.readFileSync(logFile, "utf8");
+      if (log.includes("settings-changed")) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.match(log, /settings-changed/);
+  } finally {
+    for (const fn of cleanups.reverse()) {
+      try { await fn(); } catch {}
+    }
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
 });

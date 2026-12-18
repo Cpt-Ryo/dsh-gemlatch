@@ -30,7 +30,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.8/dsh-gemlatch-1.0.8.tgz`
+2. 安装来源填：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v1.0.9/dsh-gemlatch-1.0.9.tgz`
    （也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件，再填本地绝对路径。）
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用会在后台下载 `gemlatch.exe`（v0.6.5，约 19 MB）和 `cloudflared.exe`（2026.12.0，约 56 MB）到 `%USERPROFILE%\GemLatch`，校验 SHA-256，并生成 `allowlist.toml`、`secret.key`。
 
@@ -72,7 +72,7 @@
 | `enableTunnel` | `true` | 是否启用 Cloudflare 公网隧道；关闭后跳过 Cloudflare 配置，使用本地 `http://127.0.0.1:<proxyPort>/mcp/<key>` |
 | `workspace` | 空（首次设置必填） | Gemini 能读写的根目录。只接受你明确填写的已存在文件夹，**不会**再回退到 DSH profile 的当前目录 |
 | `mention` | `Gemlatch` | Gemini Developer Mode 里 MCP App 的名字，用于 `--mention` |
-| `uiMode` | `task` | `task`（推荐）或 `chat` |
+| `uiMode` | `task` | `task`（推荐）或 `chat`。插件刚拉起的 Gemini 页可能是 chat；`gemlatch_delegate` 默认会带 `--ui-mode task`，由 GemLatch 自动切到 task 再发送。`gemlatch_doctor` 的 CDP 检查只看「已登录 + 输入框就绪」，显示的 `ui_mode=chat` 是页面当前模式，不代表配置错误。 |
 | `webModel` | `Neon` | 必须和 Gemini 页面实际选择的模型一致 |
 | `autoStart` | `true` | DSH 启动时自动拉起全部组件 |
 | `enableBrowserAutoLaunch` | `true` | 自动拉起 Edge/Chrome（独立配置目录）并等待 Gemini 输入框就绪 |
@@ -84,7 +84,7 @@
 | `watchdogEnabled` / `watchdogIntervalMs` / `watchdogMaxRestarts` | true / 15000 / 5 | 看门狗自动重启 |
 | `tunnelId` | 空（自动读 cloudflared 配置） | 隧道 UUID，一般不用填 |
 
-保存后插件约 2 秒内自动发现设置变化并 `stop` 旧链路；若 hostname、proxyPort、tunnelName 或 tunnelId 变了，会先重新生成 cloudflared 配置 / DNS，再在状态为 ready 时自动重新启动，无需手动 `restart`。若自动流程卡住，再让助手调用 `gemlatch_setup action=auto`。
+保存后插件约 2 秒内自动发现设置变化并 `stop` 旧链路；若链路原来正在运行或 `autoStart=true`，会在状态为 ready 时按新配置重新启动（hostname、proxyPort、tunnelName 或 tunnelId 变了会先重新生成 cloudflared 配置 / DNS），无需手动 `restart`。`autoStart=false` 且链路未运行时只保存设置，不会拉起；可手动 `gemlatch_stack action=start` 或调用 `gemlatch_setup action=auto`。若自动流程卡住，再让助手调用 `gemlatch_setup action=auto`。
 
 ## 工具
 

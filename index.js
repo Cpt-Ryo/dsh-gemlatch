@@ -79,6 +79,14 @@ function textRender(_args, value) {
 
 export function apply(ctx, rawConfig) {
   let config = normalizeConfig(toPlain(rawConfig));
+  // Tracks the configuration the lifecycle code last converged on. Tool handlers
+  // may call refresh() at any time, so comparing before/after inside the watcher
+  // would miss a settings-form save if any tool ran in that 2s window.
+  let lastAppliedSnapshot = JSON.stringify(config);
+  let settingsFormSaving = false;
+  const markApplied = () => {
+    lastAppliedSnapshot = JSON.stringify(config);
+  };
   const refresh = () => {
     Object.assign(config, normalizeConfig(toPlain(rawConfig)));
   };
@@ -113,7 +121,7 @@ export function apply(ctx, rawConfig) {
     const masked = st.endpoint ? maskEndpoint(st.endpoint) : "";
     return { ...st, endpoint: masked, endpointMasked: masked, endpointRedacted: Boolean(st.endpoint) };
   };
-  async function doAuto() {
+  async function runAuto() {
     refresh();
     const assets = await ensureLocalAssets(config, (m) => log("bootstrap-asset", { message: m }));
     refresh();
@@ -134,7 +142,7 @@ export function apply(ctx, rawConfig) {
         report.setup = maskSetup(st, false);
         report.stage = st.stage;
       } else {
-        report.nextAction = nextActionText(st.stage, config, st.endpoint);
+        report.nextAction = (login && login.hint) ? login.hint : nextActionText(st.stage, config, st.endpoint);
         return report;
       }
     }
@@ -172,11 +180,21 @@ export function apply(ctx, rawConfig) {
           report.geminiReady = false;
         }
       }
+      const browserOk = !stackOk
+        ? true
+        : !config.enableBrowserAutoLaunch || report.browser === "launched" || report.browser === "already-open";
       report.supervisor = supervisor.status();
       report.setup = maskSetup(st, stackOk);
       report.endpoint = stackOk ? st.endpoint : maskEndpoint(st.endpoint);
       if (!stackOk) {
         report.nextAction = "Stack did not start cleanly (start=" + JSON.stringify(started) + "). Check gemlatch_stack action=status / gemlatch_doctor, resolve the port conflict or missing file, then retry gemlatch_setup action=auto.";
+      } else if (!browserOk) {
+        report.ok = false;
+        report.nextAction = "Infrastructure is running, but the Gemini browser could not be launched or attached (browser=" + report.browser + "). Check browserExe, browserProfileDir and cdpPort in settings, then run gemlatch_setup action=open_browser. You can also open Gemini manually and then call gemlatch_delegate. Endpoint: " + st.endpoint;
+      } else if (!config.enableBrowserAutoLaunch) {
+        report.nextAction = "Infrastructure is running. Browser auto-launch is disabled: open Gemini manually, sign in to Google, register the MCP App in Developer Mode (mention='" + config.mention + "', endpoint: " + st.endpoint + "), then call gemlatch_delegate. You can set enableBrowserAutoLaunch=true in settings to automate the browser step.";
+      } else if (!report.geminiReady) {
+        report.nextAction = "Infrastructure and the Gemini browser are running, but Gemini is not ready yet. In that browser sign in to Google (English US, US region, personal Gmail) and finish the one-time Developer Mode MCP App registration (mention='" + config.mention + "', endpoint: " + st.endpoint + "). Then call gemlatch_delegate.";
       } else {
         report.nextAction = st.endpoint
           ? "Infrastructure is running. Register this endpoint as a Gemini Developer Mode Custom MCP App (name = mention): " + st.endpoint
@@ -186,6 +204,18 @@ export function apply(ctx, rawConfig) {
     }
     report.nextAction = nextActionText(report.stage, config, st.endpoint);
     return report;
+  }
+
+  // Serialize auto-setup with the settings watcher/configure save: a settings
+  // change can arrive while downloads or the browser readiness wait are in flight.
+  async function doAuto() {
+    settingsFormSaving = true;
+    try {
+      return await runAuto();
+    } finally {
+      settingsFormSaving = false;
+      markApplied();
+    }
   }
 
   async function doOpenBrowser() {
@@ -199,12 +229,13 @@ export function apply(ctx, rawConfig) {
     return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
   }
 
-  let settingsFormSaving = false;
-
   // Settings changed (through the Configure form or gemlatch_setup configure).
   // Stop the old stack, re-provision when hostname/port/tunnel changed, then start
   // only when the setup state machine says the pipeline is actually usable.
   async function applySavedConfig(reason, forceStart) {
+    // With autoStart=false changing a setting used to stop a manually-started
+    // stack and never start it again. Remember whether it was running first.
+    const wasRunning = Boolean(supervisor.status().startedAt);
     await supervisor.stop();
     refresh();
     let st = await inspectSetup(config);
@@ -217,9 +248,10 @@ export function apply(ctx, rawConfig) {
       }
     }
     let started = null;
-    if (st.stage === "ready" && (forceStart || config.autoStart)) {
+    if (st.stage === "ready" && (forceStart || config.autoStart || wasRunning)) {
       started = await supervisor.start(reason);
     }
+    markApplied();
     return { st, started };
   }
 
@@ -251,6 +283,8 @@ export function apply(ctx, rawConfig) {
         const applied = await applySavedConfig("config-updated", true);
         st = applied.st;
         restarted = isStartResultOk(applied.started, config);
+      } else {
+        markApplied();
       }
       return {
         ok: true,
@@ -488,17 +522,15 @@ export function apply(ctx, rawConfig) {
     let reconfiguring = false;
     const timer = setInterval(async () => {
       if (reconfiguring || settingsFormSaving) return;
-      let before = "";
-      let after = "";
       try {
-        before = JSON.stringify(config);
         refresh();
-        after = JSON.stringify(config);
       } catch (err) {
         log("config-refresh-failed", { err: String(err) });
         return;
       }
-      if (before === after) return;
+      // Compare against the snapshot we actually converged on, not against the
+      // previous value of config (a tool handler may have refreshed it already).
+      if (JSON.stringify(config) === lastAppliedSnapshot) return;
       reconfiguring = true;
       try {
         log("settings-changed", { reason: "volatile settings form" });
