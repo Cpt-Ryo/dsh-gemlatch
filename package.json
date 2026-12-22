@@ -1,7 +1,7 @@
 {
   "name": "dsh-gemlatch",
-  "version": "1.0.9",
-  "description": "Install-and-go GemLatch for DeepSeek Harness: guided first-run setup (downloads, key, allowlist, Cloudflare named tunnel), a settings page, managed gateway/proxy/tunnel watchdog, 10-point doctor and exit-code-aware Gemini delegate.",
+  "version": "1.0.10",
+  "description": "Install-and-go GemLatch for DeepSeek Harness: guided first-run setup (mirror-aware resumable downloads, key, allowlist, Cloudflare named tunnel with automatic HTTP/2 fallback), a settings page, managed gateway/proxy/tunnel watchdog, 11-point doctor with MCP key-consistency detection, delegate-scoped opt-in Allow-card approvals, tool warm-up, non-intrusive browser launch and exit-code-aware Gemini delegate.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -53,7 +53,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/unit.test.mjs"
+    "test": "node --test test/unit.test.mjs test/unit.cdp.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "3.20.1",

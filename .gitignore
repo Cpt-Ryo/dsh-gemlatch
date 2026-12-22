@@ -4,3 +4,4 @@ node_modules/
 secret.key
 .runtime/
 .DS_Store
+package-lock.json

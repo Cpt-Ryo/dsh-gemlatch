@@ -6,12 +6,12 @@ import path from "node:path";
 import { normalizeConfig, normalizeHostname, isValidHostname, detectBrowserPath, detectGemlatchDir, detectCloudflaredConfig, parseBoundedInt, MANAGED_CONFIG_MARKER } from "../lib/config.mjs";
 import http from "node:http";
 import crypto from "node:crypto";
-import { buildCloudflaredConfig, cloudflaredConfigMatches, downloadFile, cloudflaredRouteDnsArgs, ensureLocalAssets, inspectSetup, provisionCloudflare } from "../lib/bootstrap.mjs";
+import { buildCloudflaredConfig, cloudflaredConfigMatches, downloadFile, cloudflaredRouteDnsArgs, ensureLocalAssets, inspectSetup, provisionCloudflare, parseTunnelListOutput, ensureCloudflaredProtocol, resolveDownloadUrl, parseAllowlistPresets, pickReadOnlyPreset, buildWarmupPrompt, diffToolCoverage, getDownloadStatus, warmupExpectedTools } from "../lib/bootstrap.mjs";
 import { GemLatchSupervisor, staleProcessEntries, sameDirectory, gatewayPortIsOurs, proxyPortIsOurs, isStartResultOk } from "../lib/supervisor.mjs";
 import { runDoctor } from "../lib/doctor.mjs";
 import { resolveDelegateExitCode } from "../lib/dispatcher.mjs";
 import { isLoopbackUrl, parseWindowsProxyServer, toProxyUrl, currentProxySettings, formatFetchError, redactMcpToken } from "../lib/proxy-fetch.mjs";
-import { startProxy } from "../lib/proxy.mjs";
+import { startProxy, sanitizeCandidates } from "../lib/proxy.mjs";
 import { apply as applyPlugin } from "../index.js";
 
 test("normalizeHostname strips scheme, path, whitespace and trailing dot", () => {
@@ -626,4 +626,134 @@ test("settings watcher still applies a field change even when a tool handler ref
     }
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
+});
+
+test("parseTunnelListOutput treats a brand-new Cloudflare account as an empty list", () => {
+  // Exact text observed on a fresh account: no JSON array at all, just this sentence.
+  assert.deepEqual(parseTunnelListOutput("No tunnels were found for account\n"), []);
+  assert.deepEqual(parseTunnelListOutput(""), []);
+  assert.deepEqual(parseTunnelListOutput("  \r\n"), []);
+  assert.deepEqual(parseTunnelListOutput("[]"), []);
+  assert.deepEqual(parseTunnelListOutput('WARNING: token expiring\n[{"id":"a","name":"gemlatch"}]\n'), [{ id: "a", name: "gemlatch" }]);
+  assert.throws(() => parseTunnelListOutput("boom, not json"), /unexpected cloudflared tunnel list output/);
+});
+
+test("buildCloudflaredConfig writes the transport line only when pinned", () => {
+  const id = "11111111-2222-3333-4444-555555555555";
+  const base = { tunnelName: "gemlatch", hostname: "gemlatch.example.com", proxyPort: 3006, tunnelProtocol: "auto" };
+  const auto = buildCloudflaredConfig(base, id);
+  assert.equal(/^protocol:/m.test(auto), false);
+  const pinned = buildCloudflaredConfig({ ...base, tunnelProtocol: "http2" }, id);
+  assert.match(pinned, /no-autoupdate: true\nprotocol: http2\n/);
+});
+
+test("ensureCloudflaredProtocol adds, replaces and then no-ops the transport line", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-proto-"));
+  const file = path.join(dir, "cloudflared.yml");
+  const config = { tunnelName: "gemlatch", hostname: "gemlatch.example.com", proxyPort: 3006, tunnelProtocol: "http2", cloudflaredConfig: file };
+  fs.writeFileSync(file, buildCloudflaredConfig({ ...config, tunnelProtocol: "auto" }, "1-2-3-4-5"));
+  assert.equal(ensureCloudflaredProtocol(config, "http2").changed, true);
+  assert.match(fs.readFileSync(file, "utf8"), /^protocol: http2$/m);
+  assert.equal(ensureCloudflaredProtocol(config, "http2").changed, false);
+  assert.equal(ensureCloudflaredProtocol(config, "quic").changed, true);
+  assert.match(fs.readFileSync(file, "utf8"), /^protocol: quic$/m);
+  const unmanaged = path.join(dir, "unmanaged.yml");
+  fs.writeFileSync(unmanaged, "tunnel: x\n");
+  const refused = ensureCloudflaredProtocol({ ...config, cloudflaredConfig: unmanaged }, "http2");
+  assert.equal(refused.changed, false);
+  assert.equal(refused.reason, "not-managed");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("cloudflaredConfigMatches ignores the transport line only in auto mode", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-match-"));
+  const file = path.join(dir, "cloudflared.yml");
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const config = { tunnelName: "gemlatch", hostname: "gemlatch.example.com", proxyPort: 3006, tunnelId: id, cloudflaredConfig: file, tunnelProtocol: "auto" };
+  fs.writeFileSync(file, buildCloudflaredConfig({ ...config, tunnelProtocol: "quic" }, id));
+  assert.equal(cloudflaredConfigMatches(config), true);
+  assert.equal(cloudflaredConfigMatches({ ...config, tunnelProtocol: "http2" }), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("resolveDownloadUrl rewrites GitHub releases through the configured mirror", () => {
+  const url = "https://github.com/DicSeek/gemlatch/releases/download/v0.6.5/x.zip";
+  assert.equal(resolveDownloadUrl(url, ""), url);
+  assert.equal(resolveDownloadUrl(url, "https://gh-proxy.example.com/"), "https://gh-proxy.example.com/DicSeek/gemlatch/releases/download/v0.6.5/x.zip");
+  assert.equal(resolveDownloadUrl(url, "https://mirror.example.com/{url}"), "https://mirror.example.com/" + encodeURIComponent(url));
+  assert.equal(resolveDownloadUrl("https://example.org/a.exe", "https://gh-proxy.example.com"), "https://example.org/a.exe");
+});
+
+test("pickReadOnlyPreset only trusts presets marked read_only", () => {
+  const template = fs.readFileSync(path.join(process.cwd(), "templates", "allowlist.toml"), "utf8");
+  const parsed = parseAllowlistPresets(template);
+  assert.equal(parsed.allowShellExec, false);
+  assert.equal(parsed.presets.length, 3);
+  assert.equal(pickReadOnlyPreset(template), "cargo_check");
+  assert.equal(pickReadOnlyPreset('[presets.run_tests]\nread_only = false\nprogram = "npm"\n'), "");
+});
+
+test("diffToolCoverage counts only calls made during the warm-up window", () => {
+  const before = { workspace_snapshot: 2, batch_read: 1 };
+  const after = { workspace_snapshot: 3, batch_read: 2, safe_patch: 1 };
+  const res = diffToolCoverage(before, after, ["workspace_snapshot", "batch_read", "safe_patch", "git_diff"]);
+  assert.equal(res.covered, false);
+  assert.deepEqual(res.missing, ["git_diff"]);
+  assert.equal(res.coverage, 75);
+  assert.deepEqual(res.called.map((c) => c.tool), ["workspace_snapshot", "batch_read", "safe_patch"]);
+  const nothing = diffToolCoverage(before, before, ["workspace_snapshot"]);
+  assert.equal(nothing.covered, false);
+  assert.equal(nothing.coverage, 0);
+});
+
+test("buildWarmupPrompt covers every expected tool and never asks for shell_exec", () => {
+  const prompt = buildWarmupPrompt({ mention: "Gemlatch" }, { readOnlyPreset: "git_readonly", stamp: 42 });
+  for (const name of warmupExpectedTools({ readOnlyPreset: "git_readonly" })) {
+    assert.ok(prompt.includes(name), name + " missing from the warm-up prompt");
+  }
+  assert.ok(prompt.includes(".gemlatch-warmup-42.tmp"));
+  assert.equal(prompt.includes("shell_exec"), false);
+  assert.equal(buildWarmupPrompt({ mention: "Gemlatch" }, { stamp: 7 }).includes("scoped_exec"), false);
+});
+
+test("sanitizeCandidates never exposes a usable key", () => {
+  const key = "A".repeat(43);
+  const now = Date.now();
+  const view = sanitizeCandidates([{ key, prefix: key.slice(0, 6), sha256: "abcdef0123456789", count: 2, firstSeen: now, lastSeen: now }]);
+  assert.equal(JSON.stringify(view).includes(key), false);
+  assert.equal(view[0].keyPrefix, "AAAAAA");
+  assert.equal(view[0].keyLen, 43);
+});
+
+test("getDownloadStatus reports per-asset progress without leaking internals", () => {
+  const list = getDownloadStatus();
+  assert.ok(Array.isArray(list));
+  for (const item of list) {
+    assert.equal(typeof item.asset, "string");
+    assert.ok(["starting", "downloading", "done", "failed"].includes(item.phase));
+    assert.equal(typeof item.bytes, "number");
+    assert.equal(typeof item.attempt, "number");
+    // A finished asset reports 100%, a failed one keeps its error text.
+    if (item.phase === "done") assert.equal(item.percent, 100);
+    if (item.phase === "failed") assert.ok(item.error.length > 0);
+  }
+});
+
+test("normalizeConfig defaults and clamps the v1.0.10 options", () => {
+  const c = normalizeConfig({});
+  assert.equal(c.browserMode, "background");
+  assert.equal(c.autoApproveCards, false);
+  assert.equal(c.autoApproveMode, "always");
+  assert.equal(c.tunnelProtocol, "auto");
+  assert.equal(c.downloadMirrorBase, "");
+  const bad = normalizeConfig({ browserMode: "nope", autoApproveMode: "sometimes", tunnelProtocol: "sctp", downloadMirrorBase: "ftp://mirror" });
+  assert.equal(bad.browserMode, "background");
+  assert.equal(bad.autoApproveMode, "always");
+  assert.equal(bad.tunnelProtocol, "auto");
+  assert.equal(bad.downloadMirrorBase, "");
+  const good = normalizeConfig({ browserMode: "headless", autoApproveCards: true, tunnelProtocol: "http2", downloadMirrorBase: "https://gh-proxy.example.com/" });
+  assert.equal(good.browserMode, "headless");
+  assert.equal(good.autoApproveCards, true);
+  assert.equal(good.tunnelProtocol, "http2");
+  assert.equal(good.downloadMirrorBase, "https://gh-proxy.example.com");
 });

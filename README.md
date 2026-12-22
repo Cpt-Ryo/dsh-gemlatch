@@ -57,7 +57,9 @@
    - 名称：填 `mention` 的值（默认 `Gemlatch`）
    - URL：填上一步返回的 **endpoint**（Streamable HTTP）
    - 应显示 **10 个工具** → 保存（Save）。
-5. **（可选，建议）写入类工具预热**：首次对一个新 App 使用 `safe_patch` / `report_task_done` 时会弹 Google 原生 Allow/Deny 卡片；点一次 **Always allow**，以后同一 App 的同一工具就不会再问。不要用脚本自动点授权卡。
+5. **（可选，建议）写入类工具预热**：首次对一个新 App 使用 `safe_patch` / `report_task_done` 时会弹 Google 原生 Allow/Deny 卡片；点一次 **Always allow**，以后同一 App 的同一工具就不会再问。
+   现在可以自动做：调 `gemlatch_setup action=warmup`，它会在**一次** delegate 里按剧本依次触发 10 个工具（只读 6 个 + `safe_patch`→`batch_read`→`rollback_last` 自清理 + 只读预设的 `scoped_exec`），净变更 0，最后按代理侧工具调用计数核对覆盖率。
+   若你想要完全无人值守（连首次弹出的卡也不用点），显式打开 `autoApproveCards`：它只在**当前这一次** delegate 期间、只对**同一个** App、只点 **Allow / Always allow**（`shell_exec` 永不自动点），每次点击写入 `<logDir>/approval-audit.jsonl`。默认关闭。
 6. 回到 DSH，对助手说：「用 GemLatch 问 Gemini：……」。它调用 `gemlatch_delegate` 即可。
 
 > 到此为止之后（每次重启 DSH、重启电脑）都不需要任何额外配置：插件 `autoStart` 会自动拉起整套链路。
@@ -80,8 +82,13 @@
 | `proxyPort` / `gatewayPort` / `cdpPort` | 3006 / 3007 / 9222 | 本地端口 |
 | `browserExe` | 自动探测 | 可填 `msedge.exe` 或 `chrome.exe` 的绝对路径 |
 | `browserProfileDir` | `%LOCALAPPDATA%\gemlatch-chrome-profile` | 用于 Gemini 的浏览器 profile（登录态放这里） |
+| `browserMode` | `background` | 浏览器拉起方式：`background`（有头但最小化 + 关闭遮挡/后台节流，不抢焦点）、`headless`（真无头，桌面无窗口；exit 4 时无法原地召回，只能提示切回有头）、`visible`（正常窗口） |
 | `gemlatchDir` | 自动探测 | 数据目录；都不存在时用 `%USERPROFILE%\GemLatch` |
 | `watchdogEnabled` / `watchdogIntervalMs` / `watchdogMaxRestarts` | true / 15000 / 5 | 看门狗自动重启 |
+| `autoApproveCards` | `false` | 仅在 `gemlatch_delegate` 运行期间自动点 Google 原生 Allow 卡。四重守卫（页面 / 卡片身份=含 `mention` 且工具名在白名单 / 必须同时存在拒绝按钮 / 点击后校验），`shell_exec` 永不自动点，单次最多 12 次、同卡连续 2 次没消失即熔断，全部写入审计 |
+| `autoApproveMode` | `always` | `always` 优先点 **Always allow**（一次授权后长期免打扰），找不到则降级 **Allow once**；`once` 只点 Allow once |
+| `tunnelProtocol` | `auto` | `auto` 正常走 QUIC，检测到 UDP 被拦（TUN/VPN 常见）后自动改写配置回落 `http2` 并记住；也可直接固定 `http2` / `quic` |
+| `downloadMirrorBase` | 空（官方 GitHub） | 二进制下载镜像：`https://ghproxy.example.com/https://github.com`（前缀替换）或含 `{url}` 的模板。镜像哈希不符/失败会自动删 `.part` 回退官方源 |
 | `tunnelId` | 空（自动读 cloudflared 配置） | 隧道 UUID，一般不用填 |
 
 保存后插件约 2 秒内自动发现设置变化并 `stop` 旧链路；若链路原来正在运行或 `autoStart=true`，会在状态为 ready 时按新配置重新启动（hostname、proxyPort、tunnelName 或 tunnelId 变了会先重新生成 cloudflared 配置 / DNS），无需手动 `restart`。`autoStart=false` 且链路未运行时只保存设置，不会拉起；可手动 `gemlatch_stack action=start` 或调用 `gemlatch_setup action=auto`。若自动流程卡住，再让助手调用 `gemlatch_setup action=auto`。
@@ -90,10 +97,10 @@
 
 | 工具 | 作用 |
 | --- | --- |
-| `gemlatch_setup` | 首次引导：`status`（缺什么）/ `auto`（下载、校验、建隧道、启动、拉浏览器）/ `cloudflare_login` / `provision` / `open_browser` / `guide`（中文步骤+endpoint）/ `configure`（经 DSH 配置编辑器保存配置并重启链路） |
+| `gemlatch_setup` | 首次引导：`status`（缺什么 + `downloads` 进度/速率/ETA）/ `auto`（下载、校验、建隧道、启动、拉浏览器）/ `cloudflare_login` / `provision` / `open_browser` / `warmup`（一次 delegate 内预热 10 个工具并核对覆盖率）/ `adopt_key`（把 Gemini 里旧 App 的 key 安全接回本机，需带 `keyPrefix`）/ `guide`（中文步骤+endpoint）/ `configure`（经 DSH 配置编辑器保存配置并重启链路） |
 | `gemlatch_stack` | `status` / `start` / `stop` / `restart` / `url` / `ensure_browser` |
-| `gemlatch_delegate` | 向 Gemini 派单并返回 `report`（默认新对话；支持 `continue`、`force`、`template`、`workspace`、`uiMode`、`webModel`、`timeoutSec`）。内部会等 Gemini 就绪、处理 exit 12/15 的一次自动恢复 |
-| `gemlatch_doctor` | 10 项体检：文件、网关 health、代理、安全边界、tools/list 注解、隧道、公网探活（可选）、CDP/登录态、无恶意 approve-agent、配置一致 |
+| `gemlatch_delegate` | 向 Gemini 派单并返回 `report`（默认新对话；支持 `continue`、`force`、`template`、`workspace`、`uiMode`、`webModel`、`timeoutSec`）。内部会等 Gemini 就绪、处理 exit 12/15 的一次自动恢复；开了 `autoApproveCards` 时 exit 4 会先尝试点卡再续跑（最多 3 轮，遇登录/验证码立即停），结果附 `autoApprovals` |
+| `gemlatch_doctor` | 11 项体检：文件、网关 health、代理、安全边界、tools/list 注解、隧道、公网探活（可选）、CDP/登录态、自动点卡姿态 + 无外部 approve-agent、配置一致、MCP key 一致性（发现旧 key 时给出前缀与两条修法） |
 | `gemlatch_setup_guide` | 旧版 Developer Mode schema 同步 / 一次性 Always allow 预热指南（含 CUA 配方） |
 
 日常你只需要在对话里说「用 GemLatch 问 Gemini：……」；助手会调 `gemlatch_delegate`。
@@ -125,7 +132,8 @@ Gemini Web  ──HTTPS──>  Cloudflare 边缘  ──>  cloudflared 命名�
 - 读不到 `.env`、`id_rsa*`、`*.pem`、`*.key` 等敏感文件；疑似密钥会被替换为 `[REDACTED]`。
 - `secret.key` 就是 URL 口令（43 位随机串），不要泄露、不要提交到 git。本仓库的 `.gitignore` 已忽略它。
 - 写操作会在 `safe_patch` 前自动做快照，`rollback_last` 可撤销上一步。
-- 插件不会自动点 Google 的 Allow/Deny 授权卡，也不绕过登录/验证码。
+- 默认**不会**自动点 Google 的 Allow/Deny 授权卡（`autoApproveCards` 默认 `false`）。打开 `autoApproveCards` 后仍是受限行为：只在单次 `gemlatch_delegate` 生命周期内（`AbortSignal` + `try/finally`，绝不常驻）、只对该 App、只点 Allow / Always allow，正向文案匹配失败或同容器没有拒绝按钮就不点，`shell_exec` 是硬红线，单次上限 12 次并带熔断，每次点击写 `<logDir>/approval-audit.jsonl`；`gemlatch_doctor` 第 9 项会如实报告当前姿态。
+- 任何情况下都不绕过登录、2FA、验证码；检测到登录页或 reCAPTCHA 立即放弃。
 - 本仓库不包含、也不会上传你本机的 `D:\GemLatch`、`~/.cloudflared`、secret.key 与浏览器登录态。
 
 ## 退出码（`gemlatch_delegate` 的 `exitCode`）
@@ -147,6 +155,8 @@ Gemini Web  ──HTTPS──>  Cloudflare 边缘  ──>  cloudflared 命名�
 - **`stage: "cloudflare_provision"`**：再调 `auto` 即可（或 `provision`）。
 - **Gemini 页面打不开 / 账号不符合**：见上方硬性前提；地区、语言、账号类型不对 Gemini 会拒绝开启 Developer Mode。
 - **每次重启都要重新授权？** 不会。固定 `hostname` 使 Gemini 里同一个 Custom MCP App 的 Always allow 得以保留。
+- **`scoped_exec` / `git_diff` 报 `program not found`**：`gemlatch.exe` 由 DSH 拉起，继承的是 DSH 启动那一刻的 PATH 快照。之后新装的 git / node 等工具在网关里看不到，重启 DSH 主机即可。
+- **点了 Always allow 仍返回 exitCode 4**：`gemlatch.exe` 看到屏幕上有授权卡就会报 `needs_human`，即使那张卡刚刚被回答（Google 会把按钮留在原地、只置灰）。插件已经做了三件事：把「按钮全置灰」判定为已回答、点击后在原标签页轮询直到卡片消失（最长 6 秒）、以及用 `--continue --force` 最多补两次「推一把」。仍失败说明卡片确实没被接受，看 `approval-audit.jsonl` 与 `gemlatch_setup action=status` 的 `geminiReadyReason`。
 - **改设置后没生效**：等 3–5 秒；如果仍不行，查看 `gemlatch_setup action=status` 的 `stage`（可能要补 `workspace`/`hostname`），再调 `gemlatch_setup action=auto`。
 
 ## 卸载
@@ -161,17 +171,33 @@ client.js           设置面板（plugins.row.config，React.createElement，�
 lib/bootstrap.mjs   首次部署：下载+校验、allowlist/key、cloudflared 授权/provision、setup 状态机
 lib/supervisor.mjs  网关/代理/隧道进程管理、看门狗、等 Gemini 就绪
 lib/proxy.mjs       保留 annotations 的 MCP 代理（对 Gemini 做 schema 归一化）
-lib/doctor.mjs      10 项体检
+lib/doctor.mjs      11 项体检
 lib/dispatcher.mjs  gemlatch delegate 退出码状态机
+lib/cdp.mjs         最小 CDP 客户端（/json/version、/json/list、/json/new、WebSocket evaluate、窗口几何、优雅关浏览器）
+lib/card-approver.mjs  Allow 卡识别与点击（四重守卫、熔断、审计、扫描脚本）
 lib/config.mjs      配置归一化与探测
 lib/cua-guides.mjs  Gemini Developer Mode / Always allow 指南
 templates/allowlist.toml  官方默认 allowlist 模板（shell_exec 关闭）
-test/unit.test.mjs  单元测试：hostname 校验、显式路径、配置匹配
+test/unit.test.mjs      单元测试：hostname 校验、显式路径、配置匹配、隧道列表解析、transport 回落、镜像 URL、warmup 剧本、下载进度
+test/unit.cdp.test.mjs  单元测试：CDP 参数构造、Allow 卡四重守卫、熔断与审计
 ```
 
 ## 开发验证
 
-在仓库根目录运行 `npm test`（或 `node --test test/unit.test.mjs`）。
+在仓库根目录运行 `npm test`（同时跑 `test/unit.test.mjs` 与 `test/unit.cdp.test.mjs`，共 71 个用例）。
+
+## 版本 1.0.10 变化
+
+这一版修的是「换一台新电脑，只做初始配置就能用」这条路上真正会绊倒人的地方：
+
+1. **全新 Cloudflare 账号不再卡住**：账号里一条隧道都没有时，`cloudflared tunnel list --output json` 输出里没有 `[`，旧版直接抛 `tunnel-list-failed`。现在把「No tunnels were found」识别为空列表。
+2. **UDP 被拦时自动回落 HTTP/2**：TUN / VPN 模式会拦 QUIC，隧道表现为连不上边缘。`tunnelProtocol=auto` 时启动过程看隧道日志：出现 `Failed to dial a quic connection` 且 4 秒内没有 `Registered tunnel connection`，就杀掉进程、把 `protocol: http2` 写回 `cloudflared.yml`、记住这个结论（`<runtimeDir>/tunnel-transport.json`）再重启；`cloudflaredConfigMatches` 在 auto 下忽略该行，避免反复重配。
+3. **key 不一致能被发现并接回**：换成另一台电脑后，Gemini 里那个 Custom MCP App 还存着旧 key，表现为工具全部 404。现在代理把任何未通过的 `/mcp/<key>` 一律脱敏成 `/mcp/[UNVERIFIED_KEY]`（旧版会把 key 明文写进日志，属于隐私缺陷），并记录 `keyPrefix/keyLen/keySha256` 前 12 位；`gemlatch_doctor` 第 11 项报出来，`gemlatch_setup action=adopt_key`（必须带前缀，防止被公网扫描器顺手利用）备份旧 key 后原子替换并重启。
+4. **下载可续传、可显示进度、可走镜像**：`cloudflared.exe` 有 56 MB，直连 GitHub 常常只有几十 KB/s。现在流式落盘到 `<gemlatchDir>/.downloads/<asset>.part`，支持 Range 续传（206 追加 / 200 重写 / 416 重下）、30 秒空闲看门狗、三次退避重试、边下边算 SHA-256 并在校验通过后原子 rename；`gemlatch_setup action=status` 的 `downloads` 给出百分比、速率（EWMA）与 ETA；`downloadMirrorBase` 可把 `https://github.com` 前缀换成镜像（或 `{url}` 模板），镜像失败或哈希不符会自动删 `.part` 回退官方源。
+
+自动点卡这一版还修了三个只在真机上才暴露的问题：Gemini 把工具名渲染成空格形式（卡片写的是 `rollback last` 而不是 `rollback_last`）；授权卡不是 dialog 而是内联 `section.gem-banner-container`，且回答后按钮只是被置灰；Gemini 每次 delegate 都会新开标签页、旧标签页里的旧卡仍然可见，因此插件以「本次运行新开的标签页」优先扫描，并把「按钮全灰」视为已回答。
+
+同版本还加了：`browserMode`（默认 `background`，有头但最小化、关掉遮挡/后台节流，不抢焦点；`headless` 真无头；`visible` 正常窗口）、`autoApproveCards`（默认关闭，边界见「安全边界」）、`gemlatch_setup action=warmup`（一次 delegate 内预热 10 个工具并核对覆盖率）。设计取舍记录见 `docs/DESIGN-1.0.10.md`。
 
 ## 许可
 

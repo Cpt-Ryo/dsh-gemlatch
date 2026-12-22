@@ -1,5 +1,5 @@
 import z from "@deepseek-ai/schemastery";
-import { normalizeConfig, normalizeHostname } from "./lib/config.mjs";
+import { normalizeConfig, normalizeHostname, readText } from "./lib/config.mjs";
 import { getSetupGuide } from "./lib/cua-guides.mjs";
 import { dispatchDelegate } from "./lib/dispatcher.mjs";
 import { runDoctor } from "./lib/doctor.mjs";
@@ -12,7 +12,14 @@ import {
   cancelCloudflareLogin,
   provisionCloudflare,
   probeCdp,
+  getDownloadStatus,
+  buildWarmupPrompt,
+  pickReadOnlyPreset,
+  parseAllowlistPresets,
+  warmupExpectedTools,
+  diffToolCoverage,
 } from "./lib/bootstrap.mjs";
+import { readMismatchCandidates, clearMismatchCandidatesFile } from "./lib/proxy.mjs";
 
 export const name = "dsh-gemlatch";
 export const inject = ["tools"];
@@ -46,6 +53,11 @@ export const Config = z.object({
   runtimeDir: z.string().default("").volatile(),
   enableTunnel: z.boolean().default(true).volatile(),
   enableBrowserAutoLaunch: z.boolean().default(true).volatile(),
+  browserMode: z.string().default("background").volatile(),
+  autoApproveCards: z.boolean().default(false).volatile(),
+  autoApproveMode: z.string().default("always").volatile(),
+  tunnelProtocol: z.string().default("auto").volatile(),
+  downloadMirrorBase: z.string().default("").volatile(),
 });
 
 const FIELDS = [
@@ -55,6 +67,7 @@ const FIELDS = [
   "proxyPort", "gatewayPort", "cdpPort", "browserExe", "browserProfileDir",
   "mention", "uiMode", "webModel", "ssePingMs", "sseCloseMs", "logDir",
   "runtimeDir", "enableTunnel", "enableBrowserAutoLaunch",
+  "browserMode", "autoApproveCards", "autoApproveMode", "tunnelProtocol", "downloadMirrorBase",
 ];
 
 function readField(raw, key) {
@@ -101,6 +114,7 @@ export function apply(ctx, rawConfig) {
       stage: st.stage,
       setup: maskSetup(st, false),
       supervisor: supervisor.status(),
+      downloads: getDownloadStatus(),
       nextAction: nextActionText(st.stage, config, st.endpoint),
     };
     return out;
@@ -218,15 +232,99 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  async function doOpenBrowser() {
+  async function doOpenBrowser(forceVisible = false) {
     refresh();
-    const browser = await supervisor.ensureBrowserCdp();
+    const browser = await supervisor.ensureBrowserCdp(forceVisible);
     let ready = false;
     if (browser === "launched" || browser === "already-open") {
       ready = await supervisor.waitGeminiReady(30000, { notLoggedInGraceProbes: 3 });
     }
     const probe = await probeCdp(config);
     return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
+  }
+
+  function proxyToolCounts() {
+    try {
+      if (supervisor.proxy && typeof supervisor.proxy.toolCallCounts === "function") {
+        return supervisor.proxy.toolCallCounts();
+      }
+    } catch {}
+    return null;
+  }
+
+  /**
+   * Exercise every MCP tool once while someone can answer the per-tool cards, so later
+   * unattended runs do not stop on a fresh Always allow card.
+   */
+  async function doWarmup(args = {}) {
+    refresh();
+    const allowlist = readText(config.allowlistPath);
+    const readOnlyPreset = pickReadOnlyPreset(allowlist);
+    const allowlistCfg = parseAllowlistPresets(allowlist);
+    const delegateEnabled = allowlistCfg.enableDelegate === true;
+    const expected = warmupExpectedTools({ readOnlyPreset, delegateEnabled });
+    const prompt = buildWarmupPrompt(config, { readOnlyPreset, delegateEnabled });
+    const run = args.run === undefined ? true : Boolean(args.run);
+    if (!run) return { ran: false, readOnlyPreset, expected, prompt };
+    const before = proxyToolCounts();
+    const delegate = await dispatchDelegate(config, supervisor, {
+      prompt,
+      mode: "new",
+      timeoutSec: Number(args.timeoutSec) > 0 ? Number(args.timeoutSec) : 600,
+    });
+    const after = proxyToolCounts();
+    const coverage = before && after ? diffToolCoverage(before, after, expected) : null;
+    return {
+      ran: true,
+      readOnlyPreset,
+      expected,
+      delegate,
+      coverage,
+      note:
+        coverage && coverage.covered
+          ? "Every tool on the warm-up list was exercised; later runs should not stop on an Allow card."
+          : "Warm-up incomplete: see delegate.report, the approval audit log and gemlatch_doctor check 9.",
+    };
+  }
+
+  /**
+   * Adopt the key an existing Gemini Dev Mode App already points at (the usual case when
+   * the App was registered on another machine). Requires the prefix, so a public port
+   * scanner cannot trick the plugin into adopting an attacker-chosen key.
+   */
+  async function doAdoptKey(args = {}) {
+    refresh();
+    const prefix = String(args.keyPrefix || "").trim();
+    const candidates = readMismatchCandidates(config.runtimeDir);
+    const known = candidates.map((c) => ({
+      keyPrefix: String(c.key).slice(0, 6),
+      lastSeen: new Date(Number(c.lastSeen) || 0).toISOString(),
+    }));
+    if (!prefix) {
+      return {
+        ok: false,
+        error: "key-prefix-required",
+        hint: "Pass keyPrefix: the 6 characters gemlatch_doctor check 11 reported.",
+        known,
+      };
+    }
+    const hit = candidates
+      .filter((c) => String(c.key).startsWith(prefix))
+      .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0))[0];
+    if (!hit) return { ok: false, error: "no-matching-candidate", keyPrefix: prefix, known };
+    const adopted = supervisor.adoptSecretKey(hit.key, { keyPrefix: prefix });
+    if (!adopted || !adopted.ok) return adopted || { ok: false, error: "adopt-failed" };
+    clearMismatchCandidatesFile(config.runtimeDir);
+    const stopped = await supervisor.stop();
+    const started = await supervisor.start("adopt_key");
+    return {
+      ok: isStartResultOk(started, config),
+      adopted: { keyPrefix: adopted.keyPrefix, keyLen: adopted.keyLen, backup: adopted.backupPath },
+      stopped,
+      started,
+      endpointMasked: maskEndpoint(supervisor.endpoint()),
+      note: "The Dev Mode App URL already points at this key, so nothing changes on the Gemini side.",
+    };
   }
 
   // Settings changed (through the Configure form or gemlatch_setup configure).
@@ -410,7 +508,7 @@ export function apply(ctx, rawConfig) {
           properties: {
             action: {
               type: "string",
-              enum: ["status", "auto", "cloudflare_login", "provision", "open_browser", "guide", "configure"],
+              enum: ["status", "auto", "cloudflare_login", "provision", "open_browser", "warmup", "adopt_key", "guide", "configure"],
               description: "Setup action.",
             },
             patch: {
@@ -419,6 +517,20 @@ export function apply(ctx, rawConfig) {
               description: "For action=configure: config fields to save through the DSH config editor, e.g. { hostname, workspace, mention }. All fields are volatile; the stack is restarted when restart is true.",
             },
             restart: { type: "boolean", description: "For action=configure: restart the managed stack after saving (default true)." },
+            keyPrefix: {
+              type: "string",
+              description:
+                "For action=adopt_key: the 6 leading characters of the rejected MCP key (doctor check 11). Never the full key.",
+            },
+            run: {
+              type: "boolean",
+              description: "For action=warmup: actually run the delegate (default true); false only returns the prompt.",
+            },
+            forceVisible: {
+              type: "boolean",
+              description: "For action=open_browser: bring the browser window to the foreground (needed to answer a card).",
+            },
+            timeoutSec: { type: "number", description: "For action=warmup: delegate timeout in seconds (default 600)." },
           },
         },
         output: { schema: {}, render: textRender },
@@ -433,7 +545,9 @@ export function apply(ctx, rawConfig) {
             if (p && p.ok) refresh();
             return jsonSafe(p);
           }
-          if (args.action === "open_browser") return jsonSafe(await doOpenBrowser());
+          if (args.action === "open_browser") return jsonSafe(await doOpenBrowser(args.forceVisible === true));
+          if (args.action === "warmup") return jsonSafe(await doWarmup(args));
+          if (args.action === "adopt_key") return jsonSafe(await doAdoptKey(args));
           if (args.action === "configure") {
             return jsonSafe(await doConfigure(args.patch, args.restart === undefined ? true : Boolean(args.restart)));
           }

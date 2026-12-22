@@ -13,6 +13,9 @@ window.__ModuleLoader__.load({
       { key: "webModel", label: "模型 (webModel)", hint: "Neon（默认）或 Pro。须和 Gemini 页面实际选择的模型一致。", kind: "text", placeholder: "Neon" },
       { key: "autoStart", label: "DSH 启动时自动拉起 GemLatch", hint: "推荐开启：DSH 启动后自动拉起网关、代理、隧道和浏览器。", kind: "boolean" },
       { key: "enableBrowserAutoLaunch", label: "自动拉起用于 Gemini 的浏览器", hint: "推荐开启：会自动启动 Edge/Chrome（独立配置目录）并等待 Gemini 输入框就绪。", kind: "boolean" },
+      { key: "browserMode", label: "浏览器拉起方式 (browserMode)", hint: "background = 有头但最小化，不抢焦点（默认）；headless = 完全无窗口（Google 更易风控）；visible = 正常窗口。优先级低于「需要人点授权卡」时的自动召回。", kind: "select", options: [{ value: "background", label: "background（最小化，推荐）" }, { value: "headless", label: "headless（无窗口）" }, { value: "visible", label: "visible（正常窗口）" }] },
+      { key: "autoApproveCards", label: "自动点击 Allow 授权卡 (autoApproveCards)", hint: "默认关闭。开启后仅在 gemlatch_delegate 运行期间、对同一 App、只点 Allow/Always allow，shell_exec 永不自动点，并写 logs/approval-audit.jsonl。开启等于接受账号风控风险。", kind: "boolean" },
+      { key: "autoApproveMode", label: "自动点击模式 (autoApproveMode)", hint: "always = 优先点 Always allow（推荐，一次点完长期生效）；once = 只点 Allow once。", kind: "select", options: [{ value: "always", label: "always（优先 Always allow）" }, { value: "once", label: "once（仅本次）" }] },
     ];
 
     const ADVANCED_FIELDS = [
@@ -28,6 +31,8 @@ window.__ModuleLoader__.load({
       { key: "watchdogMaxRestarts", label: "看门狗最大重启次数", hint: "默认 5（0–50）。", kind: "number", min: 0, max: 50 },
       { key: "gemlatchDir", label: "GemLatch 数据目录 (gemlatchDir)", hint: "留空则自动探测：D:\\GemLatch、C:\\GemLatch、~/GemLatch、~/.gemlatch；都不存在时用 ~/GemLatch。", kind: "text" },
       { key: "tunnelId", label: "隧道 UUID (tunnelId)", hint: "留空则从插件托管的 cloudflared 配置自动读取。一般不用填。", kind: "text" },
+      { key: "tunnelProtocol", label: "隧道传输协议 (tunnelProtocol)", hint: "auto = 首次自动探测，QUIC 被拦就自动回落 http2 并记住（默认）；http2 = 强制 TCP/443，最稳；quic = 强制 UDP/7844。", kind: "select", options: [{ value: "auto", label: "auto（自动回落）" }, { value: "http2", label: "http2（稳定）" }, { value: "quic", label: "quic（UDP）" }] },
+      { key: "downloadMirrorBase", label: "下载镜像前缀 (downloadMirrorBase)", hint: "可选。例如 https://gh-proxy.example.com 会把 GitHub Release 链接改写到镜像；也支持 https://mirror.example.com/{url} 模板。镜像失败会自动回退到官方源。", kind: "text", placeholder: "https://gh-proxy.example.com" },
     ];
 
     function styles() {
