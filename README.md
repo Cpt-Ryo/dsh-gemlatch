@@ -155,6 +155,8 @@ Gemini Web  ──HTTPS──>  Cloudflare 边缘  ──>  cloudflared 命名�
 - **`stage: "cloudflare_provision"`**：再调 `auto` 即可（或 `provision`）。
 - **Gemini 页面打不开 / 账号不符合**：见上方硬性前提；地区、语言、账号类型不对 Gemini 会拒绝开启 Developer Mode。
 - **每次重启都要重新授权？** 不会。固定 `hostname` 使 Gemini 里同一个 Custom MCP App 的 Always allow 得以保留。
+- **改了 `browserMode` 没生效**：浏览器进程一旦起来就不会自己换模式，改完要用 `gemlatch_stack action=stop` + `action=start`（或直接关掉那个 Edge 窗口）才会按新模式重开。
+- **浏览器重启后第一次派单报「blocked by a permission policy change」**：Google 对新会话偶发这个提示，其实权限都还在，下一次就好。插件已自动重试一次（`exitCode=2` 且报告命中该文案时），无需手动干预。
 - **`scoped_exec` / `git_diff` 报 `program not found`**：`gemlatch.exe` 由 DSH 拉起，继承的是 DSH 启动那一刻的 PATH 快照。之后新装的 git / node 等工具在网关里看不到，重启 DSH 主机即可。
 - **点了 Always allow 仍返回 exitCode 4**：`gemlatch.exe` 看到屏幕上有授权卡就会报 `needs_human`，即使那张卡刚刚被回答（Google 会把按钮留在原地、只置灰）。插件已经做了三件事：把「按钮全置灰」判定为已回答、点击后在原标签页轮询直到卡片消失（最长 6 秒）、以及用 `--continue --force` 最多补两次「推一把」。仍失败说明卡片确实没被接受，看 `approval-audit.jsonl` 与 `gemlatch_setup action=status` 的 `geminiReadyReason`。
 - **改设置后没生效**：等 3–5 秒；如果仍不行，查看 `gemlatch_setup action=status` 的 `stage`（可能要补 `workspace`/`hostname`），再调 `gemlatch_setup action=auto`。

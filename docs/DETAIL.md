@@ -49,7 +49,10 @@ Gemini opens a new tab per delegate and never closes the previous ones, and an a
 1. snapshots the tab ids that exist before the delegate runs and scans the tabs created afterwards first — the card for the run in flight lives in a fresh tab;
 2. treats a banner whose allow/deny buttons are all disabled as answered instead of still waiting;
 3. polls the tab after clicking until the card is gone or 6 seconds pass, and only then lets the delegate continue;
-4. tolerates `gemlatch.exe` reporting `needs_human` for a banner it just answered by nudging the chat with `--continue --force` at most twice.
+4. tolerates `gemlatch.exe` reporting `needs_human` for a banner it just answered by nudging the chat with `--continue --force` at most twice;
+5. retries once when Google answers the first chat after a browser restart with `blocked by a permission policy change`, which happens even though every grant is still in place.
+
+`browserMode` is read when the browser is launched, so switching it requires `gemlatch_stack action=stop` + `action=start` (or closing that Edge window). Headless detection uses `Browser.getVersion`'s user agent because Edge keeps reporting `Edg/...` under `--headless=new`.
 
 ## Environment inherited by the gateway
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { normalizeConfig, normalizeHostname, isValidHostname, detectBrowserPath, detectGemlatchDir, detectCloudflaredConfig, parseBoundedInt, MANAGED_CONFIG_MARKER } from "../lib/config.mjs";
+import { blocksOnPermissionPolicy } from "../lib/dispatcher.mjs";
 import http from "node:http";
 import crypto from "node:crypto";
 import { buildCloudflaredConfig, cloudflaredConfigMatches, downloadFile, cloudflaredRouteDnsArgs, ensureLocalAssets, inspectSetup, provisionCloudflare, parseTunnelListOutput, ensureCloudflaredProtocol, resolveDownloadUrl, parseAllowlistPresets, pickReadOnlyPreset, buildWarmupPrompt, diffToolCoverage, getDownloadStatus, warmupExpectedTools } from "../lib/bootstrap.mjs";
@@ -756,4 +757,11 @@ test("normalizeConfig defaults and clamps the v1.0.10 options", () => {
   assert.equal(good.autoApproveCards, true);
   assert.equal(good.tunnelProtocol, "http2");
   assert.equal(good.downloadMirrorBase, "https://gh-proxy.example.com");
+});
+
+test("a Gemini permission-policy notice is retried instead of failing the task", () => {
+  const notice = { summary: "Unable to retrieve task because accessing the task specification via Gemlatch cptlu was blocked by a permission policy change" };
+  assert.equal(blocksOnPermissionPolicy(notice), true);
+  assert.equal(blocksOnPermissionPolicy({ summary: "program not found" }), false);
+  assert.equal(blocksOnPermissionPolicy(null), false);
 });

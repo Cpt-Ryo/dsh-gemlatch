@@ -1,0 +1,10 @@
+dsh-gemlatch 1.0.10: headless detection, permission-policy retry, docs
+
+- isHeadless reads Browser.getVersion's user agent: Edge still reports Edg/... under
+  --headless=new, so the product string alone always looked headed.
+- A first chat after a browser restart can come back with Google's "blocked by a
+  permission policy change" notice even though every grant is intact; retry once.
+- Document that browserMode is read at launch and needs stop/start, plus the gateway's
+  inherited PATH snapshot (program not found until DSH restarts).
+
+Tests: 72 unit tests.
