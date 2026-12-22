@@ -186,7 +186,7 @@ test/unit.cdp.test.mjs  单元测试：CDP 参数构造、Allow 卡四重守卫�
 
 ## 开发验证
 
-在仓库根目录运行 `npm test`（同时跑 `test/unit.test.mjs` 与 `test/unit.cdp.test.mjs`，共 71 个用例）。
+在仓库根目录运行 `npm test`（同时跑 `test/unit.test.mjs` 与 `test/unit.cdp.test.mjs`，共 72 个用例）。
 
 ## 版本 1.0.10 变化
 
