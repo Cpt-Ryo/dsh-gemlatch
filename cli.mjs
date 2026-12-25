@@ -5,6 +5,26 @@ import { getSetupGuide } from "./lib/cua-guides.mjs";
 import { runDoctor } from "./lib/doctor.mjs";
 import { GemLatchSupervisor } from "./lib/supervisor.mjs";
 
+// A closed stdout/stderr pipe (host vanished, parent closed the reader) must end
+// this short-lived CLI quietly instead of letting an EPIPE error handler recurse.
+// The boolean is a re-entrancy lock for the uncaught-exception reporter.
+let crashing = false;
+process.on("uncaughtException", (err) => {
+  if (err && err.code === "EPIPE") process.exit(0);
+  if (crashing) process.exit(1);
+  crashing = true;
+  try {
+    process.stderr.write((err && err.stack ? err.stack : String(err)) + "\n");
+  } catch {}
+  process.exit(1);
+});
+process.stdout.on("error", (err) => {
+  if (err && err.code === "EPIPE") process.exit(0);
+});
+process.stderr.on("error", (err) => {
+  if (err && err.code === "EPIPE") process.exit(0);
+});
+
 function parseArgs(argv) {
   const cmd = argv[2] || "help";
   const flags = {};

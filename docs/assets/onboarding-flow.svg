@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 545" role="img" aria-labelledby="oft ofd">
+<title id="oft">GemLatch 初次配置：AI 引导的五步</title>
+<desc id="ofd">准备 Tailscale、从 DSH 设置页启动向导、由 AI 引导并确认工作区、在 Gemini DevMode 连接 endpoint，最后 doctor 11 项通过后开始使用。</desc>
+<defs><filter id="fs" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#1f3b70" flood-opacity=".09"/></filter><marker id="fa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#98a2b3"/></marker></defs>
+<rect width="1200" height="545" rx="28" fill="#f7f9ff"/>
+<text x="48" y="57" fill="#101828" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" font-size="33" font-weight="700">第一次用？把配置交给 AI 向导</text>
+<text x="48" y="90" fill="#475467" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" font-size="17">不必背 38 个参数。先看真实状态，再做几个由你决定的选择；密码、验证码和官方授权由你本人操作。</text>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#fs)">
+<rect x="48" y="132" width="203" height="322" rx="20" fill="#ffffff" stroke="#dce4f4"/>
+<circle cx="78" cy="170" r="18" fill="#3370ff"/>
+<text x="78" y="176" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">1</text>
+<text x="66" y="222" fill="#101828" font-size="19" font-weight="700">先准备 Tailscale</text>
+<rect x="66" y="239" width="126" height="27" rx="13" fill="#3370ff" opacity=".10"/>
+<text x="77" y="257" fill="#3370ff" font-size="12" font-weight="700">你来做 · 只需一次</text>
+<text x="66" y="302" fill="#475467" font-size="14">安装并登录官方客户端，启</text>
+<text x="66" y="327" fill="#475467" font-size="14">用 MagicDNS 与 HTTPS。</text>
+<text x="66" y="352" fill="#475467" font-size="14">首次开启 Funnel 时，在官</text>
+<text x="66" y="377" fill="#475467" font-size="14">方网页点同意。</text>
+</g>
+<path d="M256 290 H271" stroke="#98a2b3" stroke-width="2" marker-end="url(#fa)"/>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#fs)">
+<rect x="277" y="132" width="203" height="322" rx="20" fill="#ffffff" stroke="#dce4f4"/>
+<circle cx="307" cy="170" r="18" fill="#3370ff"/>
+<text x="307" y="176" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">2</text>
+<text x="295" y="222" fill="#101828" font-size="19" font-weight="700">从设置页启动向导</text>
+<rect x="295" y="239" width="137" height="27" rx="13" fill="#3370ff" opacity=".10"/>
+<text x="306" y="257" fill="#3370ff" font-size="12" font-weight="700">一个按钮 / 一行命令</text>
+<text x="295" y="302" fill="#475467" font-size="14">DSH → 设置 → GemLatch，</text>
+<text x="295" y="327" fill="#475467" font-size="14">点「引导 AI 完成初始配置」。</text>
+<text x="295" y="352" fill="#475467" font-size="14">也可以新建会话输入</text>
+<text x="295" y="377" fill="#475467" font-size="14">/gemlatch-setup。</text>
+</g>
+<path d="M485 290 H500" stroke="#98a2b3" stroke-width="2" marker-end="url(#fa)"/>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#fs)">
+<rect x="506" y="132" width="203" height="322" rx="20" fill="#ffffff" stroke="#dce4f4"/>
+<circle cx="536" cy="170" r="18" fill="#7a5af8"/>
+<text x="536" y="176" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">3</text>
+<text x="524" y="222" fill="#101828" font-size="19" font-weight="700">AI 先检查，再问你</text>
+<rect x="524" y="239" width="148" height="27" rx="13" fill="#7a5af8" opacity=".10"/>
+<text x="535" y="257" fill="#7a5af8" font-size="12" font-weight="700">AI 引导 · 你来拍板</text>
+<text x="524" y="302" fill="#475467" font-size="14">向导读取真实状态，只就工</text>
+<text x="524" y="327" fill="#475467" font-size="14">作区和方案等判断题征求意</text>
+<text x="524" y="352" fill="#475467" font-size="14">见；只保存你确认过的字段。</text>
+</g>
+<path d="M714 290 H729" stroke="#98a2b3" stroke-width="2" marker-end="url(#fa)"/>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#fs)">
+<rect x="735" y="132" width="203" height="322" rx="20" fill="#ffffff" stroke="#dce4f4"/>
+<circle cx="765" cy="170" r="18" fill="#3370ff"/>
+<text x="765" y="176" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">4</text>
+<text x="753" y="222" fill="#101828" font-size="19" font-weight="700">把 Gemini 接上</text>
+<rect x="753" y="239" width="126" height="27" rx="13" fill="#3370ff" opacity=".10"/>
+<text x="764" y="257" fill="#3370ff" font-size="12" font-weight="700">你来做 · 只需一次</text>
+<text x="753" y="302" fill="#475467" font-size="14">登录专用浏览器；在</text>
+<text x="753" y="327" fill="#475467" font-size="14">Gemini Dev Mode 粘贴向</text>
+<text x="753" y="352" fill="#475467" font-size="14">导给的一次性 endpoint，</text>
+<text x="753" y="377" fill="#475467" font-size="14">确认选中正确的 App。</text>
+</g>
+<path d="M943 290 H958" stroke="#98a2b3" stroke-width="2" marker-end="url(#fa)"/>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#fs)">
+<rect x="964" y="132" width="203" height="322" rx="20" fill="#ffffff" stroke="#dce4f4"/>
+<circle cx="994" cy="170" r="18" fill="#12b76a"/>
+<text x="994" y="176" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">5</text>
+<text x="982" y="222" fill="#101828" font-size="19" font-weight="700">体检全绿，开始干活</text>
+<rect x="982" y="239" width="60" height="27" rx="13" fill="#12b76a" opacity=".10"/>
+<text x="993" y="257" fill="#12b76a" font-size="12" font-weight="700">日常使用</text>
+<text x="982" y="302" fill="#475467" font-size="14">11 项 gemlatch_doctor</text>
+<text x="982" y="327" fill="#475467" font-size="14">全部通过后，日常只要在</text>
+<text x="982" y="352" fill="#475467" font-size="14">DSH 里说：「用 GemLatch</text>
+<text x="982" y="377" fill="#475467" font-size="14">问 Gemini：…」。</text>
+</g>
+<rect x="48" y="480" width="1104" height="40" rx="13" fill="#eaf1ff"/>
+<text x="68" y="506" fill="#344054" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" font-size="14">想手动配置？设置页也能直接改参数并保存；<tspan font-weight="700">完整 MCP 地址与密钥不在设置页展示</tspan>，只在需要时由向导给出。</text>
+</svg>

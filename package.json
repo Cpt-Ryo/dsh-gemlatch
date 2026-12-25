@@ -1,7 +1,7 @@
 {
   "name": "dsh-gemlatch",
-  "version": "1.0.10",
-  "description": "Install-and-go GemLatch for DeepSeek Harness: guided first-run setup (mirror-aware resumable downloads, key, allowlist, Cloudflare named tunnel with automatic HTTP/2 fallback), a settings page, managed gateway/proxy/tunnel watchdog, 11-point doctor with MCP key-consistency detection, delegate-scoped opt-in Allow-card approvals, tool warm-up, non-intrusive browser launch and exit-code-aware Gemini delegate.",
+  "version": "1.1.0",
+  "description": "GemLatch for DeepSeek Harness with Tailscale Funnel by default and optional Cloudflare: in-app settings and read-only health overview, an embedded setup guide skill, managed gateway/proxy/tunnel watchdog, key-consistency checks, opt-in delegate-scoped Allow-card approvals, and error-aware Gemini web delegation.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "skills",
     "templates",
     "icon.svg",
     "README.md",
@@ -53,7 +54,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/unit.test.mjs test/unit.cdp.test.mjs"
+    "test": "node --test  test/unit.test.mjs test/unit.cdp.test.mjs test/unit.settings.test.mjs test/unit.settings-client.test.mjs test/unit.tailscale-proxy.test.mjs test/unit.tailscale.test.mjs test/unit.onboarding.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "3.20.1",

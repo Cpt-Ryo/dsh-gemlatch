@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" role="img" aria-labelledby="ovt ovd">
+<title id="ovt">GemLatch 如何把一句话变成 Gemini 对你的项目动手</title>
+<desc id="ovd">用户在 DSH 对话里提出任务，GemLatch 派给无头浏览器里的 Gemini 网页端。Gemini 通过默认的 Tailscale Funnel 或可选的 Cloudflare，把工具调用送到本机代理和 GemLatch 网关，再作用于授权的项目目录。</desc>
+<defs>
+ <marker id="ovArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3370ff"/></marker>
+ <linearGradient id="ovAccent" x1="0" x2="1"><stop offset="0" stop-color="#3370ff"/><stop offset="1" stop-color="#5b8cff"/></linearGradient>
+ <filter id="ovShadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#1f3b70" flood-opacity=".10"/></filter>
+</defs>
+<rect width="1200" height="620" rx="28" fill="#f4f7ff"/>
+<text x="48" y="60" fill="#101828" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" font-size="34" font-weight="700">你说一句话，Gemini 在你的项目里动手</text>
+<text x="48" y="93" fill="#475467" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" font-size="17">dsh-gemlatch 是 DSH 与 Gemini 网页端之间的“调度员 + 托管员”。</text>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#ovShadow)">
+ <rect x="48" y="140" width="228" height="128" rx="20" fill="#ffffff" stroke="#d7e0f4"/>
+ <text x="72" y="173" fill="#3370ff" font-size="13" font-weight="700">1 · 发起</text>
+ <text x="72" y="207" fill="#101828" font-size="23" font-weight="700">你 ＋ DSH</text>
+ <text x="72" y="237" fill="#475467" font-size="15">“用 GemLatch 问 Gemini：…”</text>
+ <rect x="326" y="140" width="234" height="128" rx="20" fill="#ffffff" stroke="#d7e0f4"/>
+ <text x="350" y="173" fill="#3370ff" font-size="13" font-weight="700">2 · 调度</text>
+ <text x="350" y="207" fill="#101828" font-size="23" font-weight="700">dsh-gemlatch</text>
+ <text x="350" y="237" fill="#475467" font-size="15">派单 · 会话 · 托管 · 看板</text>
+ <rect x="610" y="140" width="242" height="128" rx="20" fill="#ffffff" stroke="#d7e0f4"/>
+ <text x="634" y="173" fill="#3370ff" font-size="13" font-weight="700">3 · 执行</text>
+ <text x="634" y="207" fill="#101828" font-size="23" font-weight="700">专用无头浏览器</text>
+ <text x="634" y="237" fill="#475467" font-size="15">Edge / Chrome 里的 Gemini Web</text>
+ <rect x="902" y="140" width="250" height="128" rx="20" fill="#ffffff" stroke="#d7e0f4"/>
+ <text x="926" y="173" fill="#3370ff" font-size="13" font-weight="700">4 · 思考与调用</text>
+ <text x="926" y="207" fill="#101828" font-size="23" font-weight="700">Gemini</text>
+ <text x="926" y="237" fill="#475467" font-size="15">需要读文件 / 改代码时调用工具</text>
+</g>
+<g stroke="#3370ff" stroke-width="3" fill="none" stroke-linecap="round" marker-end="url(#ovArrow)">
+ <path d="M276 204 H314"/><path d="M560 204 H598"/><path d="M852 204 H890"/><path d="M1027 268 V338 H910 V386"/>
+</g>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif" filter="url(#ovShadow)">
+ <rect x="744" y="386" width="260" height="130" rx="20" fill="#ffffff" stroke="#b8d4ff"/>
+ <text x="768" y="418" fill="#3370ff" font-size="13" font-weight="700">5 · 公网入口（HTTPS）</text>
+ <text x="768" y="450" fill="#101828" font-size="21" font-weight="700">Tailscale Funnel</text>
+ <text x="768" y="477" fill="#475467" font-size="14">默认无需自有域名</text>
+ <text x="768" y="499" fill="#667085" font-size="13">或者显式选择 Cloudflare 命名隧道</text>
+ <rect x="468" y="386" width="242" height="130" rx="20" fill="#ffffff" stroke="#b8d4ff"/>
+ <text x="492" y="418" fill="#3370ff" font-size="13" font-weight="700">6 · 本机安全网关</text>
+ <text x="492" y="451" fill="#101828" font-size="21" font-weight="700">代理 :3006 → :3007</text>
+ <text x="492" y="480" fill="#475467" font-size="14">保留注解 · 目标端口</text>
+ <text x="492" y="501" fill="#667085" font-size="13">只监听 127.0.0.1</text>
+ <rect x="48" y="386" width="386" height="130" rx="20" fill="#ffffff" stroke="#ffd59a"/>
+ <text x="72" y="418" fill="#b54708" font-size="13" font-weight="700">7 · 在你的授权范围内修改</text>
+ <text x="72" y="451" fill="#101828" font-size="21" font-weight="700">你选择的工作区目录</text>
+ <text x="72" y="480" fill="#475467" font-size="14">写前快照 · 可回滚 · 不自动启用 shell_exec</text>
+ <text x="72" y="501" fill="#667085" font-size="13">只读查找、代码取证与受控补丁；越界访问被拒绝</text>
+</g>
+<g stroke="#3370ff" stroke-width="3" fill="none" stroke-linecap="round" marker-end="url(#ovArrow)">
+ <path d="M742 451 H720"/>
+ <path d="M460 451 H444"/>
+</g>
+
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',Arial,sans-serif">
+ <rect x="48" y="552" width="1104" height="42" rx="14" fill="#eaf1ff"/>
+ <circle cx="72" cy="573" r="6" fill="#12b76a"/>
+ <text x="88" y="579" fill="#344054" font-size="15">默认真正无头，不抢你的键盘。隧道、网关、专用浏览器由托管栈看门狗照看；打开 <tspan font-weight="700" fill="#1849a9">DSH 设置 → GemLatch</tspan> 就能看到谁在正常工作。</text>
+</g>
+</svg>
