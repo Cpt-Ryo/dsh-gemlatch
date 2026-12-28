@@ -9,7 +9,25 @@ window.__ModuleLoader__.load({
     const useRef = React.useRef;
     const useMemo = React.useMemo;
 
-    const API_PREFIX = "/api/plugins/dsh-gemlatch";
+    // Pure save feedback; kept top-level so each branch can be exercised without a browser.
+  function savedFeedback(savedState, data) {
+    const stateName = savedState || "";
+    const lastError = data.applyState && data.applyState.lastError ? data.applyState.lastError : "";
+    const endpointNote = data && data.endpointChanged && data.endpointChangedHint ? " " + data.endpointChangedHint : "";
+    if (stateName === "saved_stack_failed") {
+      return { kind: "error", title: "配置已保存，但托管栈未能启动", message: (lastError ? "原因：" + lastError + " " : "") + "配置本身已安全落盘。请查看下方健康状态与提示，问题修复后可重新启动托管栈。" + endpointNote };
+    }
+    if (stateName === "saved_needs_browser_restart") {
+      return { kind: "warning", title: "已保存；需要重开专用浏览器", message: (data.restarted ? "托管栈已重启。" : "") + "浏览器启动模式、无头或路径相关设置不会随托管栈重启生效；请关闭专用浏览器后重新启动 GemLatch 栈。自动点卡与其它配置仍按已保存状态工作。" + endpointNote };
+    }
+    if (stateName === "saved_pending_restart") {
+      return { kind: "info", title: "已保存；更改尚未应用", message: "新配置已保存，但需要重启托管栈才能生效。再次编辑并保存时可勾选“保存后自动应用并重启托管栈”，或稍后手动重启 GemLatch 栈。" + endpointNote };
+    }
+    if (data.restarted) return { kind: "success", title: "已保存并应用", message: "托管栈已按新配置重启，下方状态已刷新。" + endpointNote };
+    return { kind: "success", title: "已保存", message: "配置已保存；下次派单或后续读取时生效，无需重启托管栈。" + endpointNote };
+  }
+
+  const API_PREFIX = "/api/plugins/dsh-gemlatch";
     const POLL_MS = 10000;
     const PUBLIC_COOLDOWN_MS = 5000;
     const STATUS_META = {
@@ -657,7 +675,14 @@ window.__ModuleLoader__.load({
 
       useEffect(function () {
         if (!publicUntil || publicUntil <= Date.now()) return;
-        const id = window.setInterval(function () { setClockNow(Date.now()); }, 250);
+        const id = window.setInterval(function () {
+          const now = Date.now();
+          setClockNow(now);
+          if (now >= publicUntil) {
+            window.clearInterval(id);
+            setPublicUntil(0);
+          }
+        }, 250);
         return function () { window.clearInterval(id); };
       }, [publicUntil]);
       function focusField(key) {
@@ -674,7 +699,7 @@ window.__ModuleLoader__.load({
         setDraft(function (prev) {
           const next = Object.assign({}, prev);
           const base = baseConfig[key];
-          const same = field.control === "number" ? String(value) === String(base) : value === base;
+          const same = field.control === "number" || field.control === "select" ? String(value) === String(base) : value === base;
           if (same) delete next[key]; else next[key] = value;
           return next;
         });
@@ -701,7 +726,7 @@ window.__ModuleLoader__.load({
             const field = fieldMap[key];
             if (!field) return;
             const base = baseConfig[key];
-            const same = field.control === "number" ? String(base) === String(field.default) : base === field.default;
+            const same = field.control === "number" || field.control === "select" ? String(base) === String(field.default) : base === field.default;
             if (same) delete next[key]; else next[key] = field.default;
           });
           return next;
@@ -764,21 +789,6 @@ window.__ModuleLoader__.load({
         return { ok: Object.keys(errors).length === 0, patch: patch, errors: errors };
       }
 
-      function savedFeedback(savedState, data) {
-        const stateName = savedState || "";
-        const lastError = data.applyState && data.applyState.lastError ? data.applyState.lastError : "";
-        if (stateName === "saved_stack_failed") {
-          return { kind: "error", title: "配置已保存，但托管栈未能启动", message: (lastError ? "原因：" + lastError + " " : "") + "配置本身已安全落盘。请查看下方健康状态与提示，问题修复后可重新启动托管栈。" };
-        }
-        if (stateName === "saved_needs_browser_restart") {
-          return { kind: "warning", title: "已保存；需要重开专用浏览器", message: (data.restarted ? "托管栈已重启。" : "") + "浏览器启动模式、无头或路径相关设置不会随托管栈重启生效；请关闭专用浏览器后重新启动 GemLatch 栈。自动点卡与其它配置仍按已保存状态工作。" };
-        }
-        if (stateName === "saved_pending_restart") {
-          return { kind: "info", title: "已保存；更改尚未应用", message: "新配置已保存，但需要重启托管栈才能生效。再次编辑并保存时可勾选“保存后自动应用并重启托管栈”，或稍后手动重启 GemLatch 栈。" };
-        }
-        if (data.restarted) return { kind: "success", title: "已保存并应用", message: "托管栈已按新配置重启，下方状态已刷新。" };
-        return { kind: "success", title: "已保存", message: "配置已保存；下次派单或后续读取时生效，无需重启托管栈。" };
-      }
 
       async function handleSave(forceOverride) {
         if (savingRef.current || !writable || !server) return;
@@ -1124,7 +1134,7 @@ window.__ModuleLoader__.load({
                         h("span", { className: "gl-switchKnob", "aria-hidden": "true" })
                       );
                     } else if (field.control === "select") {
-                      control = h("select", { id: id, className: "gl-select", value: value === undefined || value === null ? "" : String(value), "aria-describedby": helpers || undefined, "aria-invalid": err ? "true" : undefined, "data-testid": "gl-field-" + key, disabled: disabled, onChange: function (e) { setFieldValue(key, e.target.value); } },
+                      control = h("select", { id: id, className: "gl-select", value: value === undefined || value === null ? "" : String(value), "aria-describedby": helpers || undefined, "aria-invalid": err ? "true" : undefined, "data-testid": "gl-field-" + key, disabled: disabled, onChange: function (e) { const rawVal = e.target.value; const matchedOpt = (field.options || []).find(function (opt) { return String(opt.value) === rawVal; }); setFieldValue(key, matchedOpt ? matchedOpt.value : rawVal); } },
                         (field.options || []).map(function (opt) { return h("option", { key: opt.value, value: opt.value }, opt.label || opt.value); })
                       );
                     } else if (field.control === "number") {
@@ -1132,8 +1142,9 @@ window.__ModuleLoader__.load({
                     } else {
                       control = h("input", { id: id, className: "gl-input", type: "text", value: value === undefined || value === null ? "" : String(value), placeholder: field.placeholder === undefined ? "" : String(field.placeholder), "aria-describedby": helpers || undefined, "aria-invalid": err ? "true" : undefined, "data-testid": "gl-field-" + key, disabled: disabled, autoComplete: "off", spellCheck: false, onChange: function (e) { setFieldValue(key, e.target.value); } });
                     }
-                    const defaultComparable = field.control === "number" ? String(field.default) : field.default;
-                    const resetDisabled = disabled || (!dirty && value === defaultComparable);
+                    const defaultComparable = field.control === "number" || field.control === "select" ? String(field.default) : field.default;
+                    const valueComparable = field.control === "number" || field.control === "select" ? String(value) : value;
+                    const resetDisabled = disabled || (!dirty && valueComparable === defaultComparable);
                     return h("div", { className: "gl-field", key: key, "data-field": key, "data-dirty": dirty ? "true" : "false" },
                       h("div", { className: "gl-fieldInfo" },
                         h("div", { className: "gl-fieldLabelRow" },

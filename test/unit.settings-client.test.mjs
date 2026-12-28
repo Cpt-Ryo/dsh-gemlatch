@@ -128,9 +128,15 @@ function loadStatefulPlugin(options = {}) {
     useMemo(fn) { return fn(); },
     useEffect(fn, deps) { effects.push({ fn, deps }); },
   };
+  const intervals = [];
   const sandbox = {
-    window: { __ModuleLoader__: { load(definition) { captured = definition; } } }, console,
-    fetch: () => { throw new Error("fetch must not run in the pure render harness"); },
+    window: {
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      setInterval(fn, ms) { const interval = { fn, ms, cleared: false }; intervals.push(interval); return interval; },
+      clearInterval(handle) { if (handle) handle.cleared = true; },
+    },
+    console,
+    fetch: options.fetch || (() => { throw new Error("fetch must not run in the pure render harness"); }),
     setTimeout(fn, ms) { const timer = { fn, ms, cancelled: false }; timers.push(timer); return timer; },
     clearTimeout(timer) { if (timer) timer.cancelled = true; },
   };
@@ -150,7 +156,7 @@ function loadStatefulPlugin(options = {}) {
   const section = registrations.find((entry) => entry.options.name === "settings.section");
   return {
     render() { cursor = 0; return section.component({}); },
-    slots, effects, timers, registrations,
+    slots, effects, timers, intervals, sandbox, registrations,
     coordinator() { return registrations.find((entry) => entry.options.name === "conversation.input.overlay").component; },
     runLatestEffect() { return effects[effects.length - 1].fn(); },
   };
@@ -383,4 +389,88 @@ test("the coordinator is registered as harmless session-scoped overlay UI and us
   assert.match(source, /pending\.consumed = true;\s*clearSetupLaunch\(pending\);/);
   assert.match(source, /SETUP_LAUNCH_TTL_MS = 15000/);
   assert.match(source, /return null;\n    }\s*const GL_CSS/);
+});
+
+test("numeric select field (tailscalePort) preserves numeric type and clears dirty state when reverted", () => {
+  const { render, slots } = loadStatefulPlugin();
+  render();
+  const schemaMeta = settingsSchema();
+  const cfg = { ...DEFAULT_CONFIG_VALUES, tunnelProvider: "tailscale", tailscalePort: 443, enableTunnel: true, workspace: "D:\\Work\\test" };
+  const health = { overall: "ok", items: [], checkedAt: new Date().toISOString() };
+  const server = { ok: true, writable: true, revision: "sha256-port", schemaMeta, config: cfg, effective: { ...cfg, effectiveTunnelProvider: "tailscale" }, defaults: DEFAULT_CONFIG_VALUES, applyState: { status: "idle" }, health, downloads: [], generatedAt: health.checkedAt };
+  slots[0].value = server; slots[1].value = health; slots[2].value = []; slots[3].value = false; slots[5].value = Date.now(); slots[21].value = Date.now();
+  let tree = render();
+  const control = (key) => treeNode(tree, (node) => node.props && node.props["data-testid"] === "gl-field-" + key);
+  control("tailscalePort").props.onChange({ target: { value: "8443" } });
+  tree = render();
+  assert.equal(slots[9].value.tailscalePort, 8443, "select option coerces back to the schema's numeric value");
+  control("tailscalePort").props.onChange({ target: { value: "443" } });
+  tree = render();
+  assert.equal(Object.hasOwn(slots[9].value, "tailscalePort"), false, "reverting tailscalePort back to 443 clears the draft entry");
+});
+
+test("public probe cooldown stops its interval when elapsed or cleaned up", async () => {
+  const h = loadStatefulPlugin();
+  h.render();
+  let now = Date.now();
+  h.slots[20].value = now + 120; h.slots[21].value = now;
+  h.render();
+  const effect = [...h.effects].reverse().find((entry) => String(entry.fn).includes("setInterval"));
+  assert.ok(effect, "the public cooldown must run a ticking effect");
+  const cleanup = effect.fn();
+  assert.equal(h.intervals.length, 1); assert.equal(h.intervals[0].ms, 250);
+  await new Promise((resolve) => setTimeout(resolve, 160));
+  h.intervals[0].fn();
+  assert.equal(h.intervals[0].cleared, true, "the 250ms timer clears itself once the cooldown ends");
+  assert.equal(h.slots[20].value, 0, "expiry resets publicUntil");
+  assert.equal(h.slots[21].value >= now, true, "the tick updates the displayed clock");
+  now = Date.now(); h.slots[20].value = now + 10000; h.slots[21].value = now; h.render();
+  const effect2 = [...h.effects].reverse().find((entry) => String(entry.fn).includes("setInterval"));
+  const cleanup2 = effect2.fn();
+  const second = h.intervals[h.intervals.length - 1];
+  assert.equal(second.cleared, false); cleanup2(); assert.equal(second.cleared, true, "unmount/effect cleanup clears the pending interval");
+});
+
+test("every saved feedback branch appends the endpoint update hint only when the server flags a real origin change", async () => {
+  const schemaMeta = settingsSchema();
+  const now = new Date().toISOString();
+  const health = { overall: "ok", items: [], checkedAt: now };
+  const cases = [["saved_stack_failed", {}], ["saved_needs_browser_restart", { restarted: true }], ["saved_pending_restart", {}], ["saved_applied", { restarted: true }], ["saved_applied", { restarted: false }]];
+  for (const [savedState, extra] of cases) {
+    for (const endpointChanged of [true, false]) {
+      const cfg = { ...DEFAULT_CONFIG_VALUES, workspace: "D:/Work/test", autoApproveCards: false };
+      const server = { ok: true, version: "1.1.2", writable: true, revision: "r1", schemaMeta, config: cfg, effective: cfg, defaults: DEFAULT_CONFIG_VALUES, applyState: { status: "applied" }, health, downloads: [], onboarding: { needsSetup: false, skillAvailable: true }, generatedAt: now };
+      const nextState = { ...server, config: { ...cfg, autoApproveCards: true }, revision: "r2" };
+      const calls = [];
+      const data = { ok: true, saved: { autoApproveCards: true }, changedKeys: ["autoApproveCards"], revision: "r2", endpointChanged, endpointChangedHint: "ENDPOINT-HINT", warnings: [], impact: { changedKeys: ["autoApproveCards"], effectScopes: [], needsStackRestart: false, needsProvision: false, needsBrowserRestart: false }, needsBrowserRestart: false, applyState: { status: "applied", updatedAt: now, lastError: "boom" }, savedState, health, downloads: [], ...extra };
+      const fetch = async (url, opts = {}) => {
+        calls.push({ url: String(url), method: opts.method || "GET", body: opts.body });
+        if (opts.method === "POST") return { ok: true, status: 200, json: async () => data };
+        if (String(url).endsWith("/state")) return { ok: true, status: 200, json: async () => nextState };
+        throw new Error("unexpected fetch " + url);
+      };
+      const h = loadStatefulPlugin({ fetch });
+      h.render();
+      h.slots[0].value = server; h.slots[1].value = health; h.slots[2].value = []; h.slots[3].value = false; h.slots[5].value = now; h.slots[21].value = now;
+      h.slots[9].value = { autoApproveCards: true };
+      const tree = h.render();
+      const save = treeNode(tree, (node) => node.props && node.props["data-testid"] === "gl-save");
+      assert.ok(save, "a dirty draft renders the real save button");
+      save.props.onClick();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(calls[0].method, "POST");
+      assert.equal(calls[0].url, "/api/plugins/dsh-gemlatch/config");
+      assert.deepEqual(JSON.parse(calls[0].body), { patch: { autoApproveCards: true }, revision: "r1", restart: false, forceOverwrite: false });
+      assert.equal(calls[1].method, "GET");
+      assert.equal(calls[1].url, "/api/plugins/dsh-gemlatch/state", "a successful save refreshes the real server state");
+      const feedback = h.slots[12].value;
+      assert.ok(feedback, savedState + " must produce visible feedback");
+      if (endpointChanged) assert.match(feedback.message, /ENDPOINT-HINT/, savedState + " must surface the endpoint change");
+      else assert.doesNotMatch(feedback.message, /ENDPOINT-HINT/, savedState + " must not suggest an unchanged endpoint");
+      assert.equal(feedback.message.includes("undefined"), false);
+      assert.equal(feedback.kind, savedState === "saved_stack_failed" ? "error" : savedState === "saved_applied" ? "success" : savedState === "saved_pending_restart" ? "info" : "warning");
+      assert.equal(h.slots[9].value.autoApproveCards, undefined, "the accepted draft is cleared");
+      assert.equal(h.slots[15].value, false, "saving state resets after the response");
+    }
+  }
 });

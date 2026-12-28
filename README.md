@@ -2,7 +2,7 @@
 
 **在 DeepSeek Harness（DSH）里，让 Gemini 网页版帮你读代码、改项目。** 你只需要说出任务，剩下的浏览器启动、会话恢复、公网隧道和网关托管，都交给这个插件。
 
-`v1.1.1` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
+`v1.1.2` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
 
 ![GemLatch 如何把一句话变成 Gemini 对你的项目动手](docs/assets/overview.svg)
 
@@ -43,7 +43,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.1**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.0.tgz`。
+2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.2**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.2.tgz`。
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用只会自动准备 `gemlatch.exe`（v0.8.0，约 24 MB，下载并校验 SHA-256）与本地 `allowlist.toml` / `secret.key`（默认数据目录 `%USERPROFILE%\GemLatch`；本机已配置 `gemlatchDir` 时用该目录）。默认 Tailscale 方案使用官方已安装的 `tailscale.exe`，**不会要求域名、Cloudflare 授权，也不会下载 `cloudflared.exe`**。只有你显式选择 `tunnelProvider: "cloudflare"` 后，设置/健康页才会提示缺少 `cloudflared.exe`（2026.12.0，约 56 MB）并由 `gemlatch_setup action=auto` 下载校验；已经安装旧版 `gemlatch.exe` 的机器会在下一次检查本地资产时自动升级到 v0.8.0（升级前先 `gemlatch_stack action=stop` 释放旧 exe）。
 
 ### 方式 B：从 GitHub 仓库地址安装（本机必须先有 git）
@@ -186,7 +186,7 @@
 
 ### 内嵌初次配置技能 `gemlatch-setup`
 
-插件 1.1.1 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
+插件 1.1.2 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
 
 - 可以直接在 DSH 新会话输入 `/gemlatch-setup`，也可以从设置页的未配置卡片点击按钮自动开启会话。
 - 技能只给你一份有顺序的操作剧本：**先只读查看真实状态 → 解释选项并征求你的决定 → 仅保存你确认的字段 → 官方登录/授权由你本人 → 最后 `gemlatch_doctor` 全绿才收尾**。它不代填密码/验证码，不把完整 endpoint 或密钥写入摘要，也不会自动同意高风险选项。
@@ -346,17 +346,27 @@ test/unit.test.mjs / unit.cdp.test.mjs 既有行为回归（CLI/下载/看门狗
 npm test
 ```
 
-`npm test` 运行 7 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`。**共 156 条用例**；1.1.0 的 152 条全部保留，1.1.1 新增 4 条（@mention 失败解析/脱敏纯函数；`option_not_clicked` 不重试、菜单/确认阶段有界重试、真实 CDP 故障零回归三组假上游+假 CDP 集成测试），并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
+`npm test` 运行 7 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`。**共 173 条用例**；1.1.1 原有的 156 条全部保留，1.1.2 在并入真实环境修复与质量加固时新增 17 条（包括健康/Doctor 不将未知判为正常、保存窗口内的并发编辑与持久化异常、Tailscale 缓存过期/在途失效/启停后失效、看门狗两条重启路径的日志轮转、关闭隧道的安全引导，以及前端数字下拉、冷却计时器与保存反馈），并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
 
 真实界面运行还需按 [docs/DETAIL.md](docs/DETAIL.md) 的说明打包并在本机 DSH profile 安装。设置页上线前实测：宽屏深/浅色、390px 窄屏、真实键盘输入、校验错误草稿保留、保存并重启后 watchdog 值回原、未配置三态卡片、真实按钮拉起会话并加载技能。未在 README 中放入包含个人侧栏信息或密钥的原始全屏截图；`docs/assets/` 中为脱敏/裁切后的插件画面与自绘 SVG。
 
 ---
 
+## 版本 1.1.2 变化
+
+1. **并入真实环境修复包**：从 1.1.1 基线手工重放并保留 `@mention` 失败防误重试修复；新增日志有界轮转（覆盖启动与看门狗重启安全时机）、Tailscale 只读检查的 5 秒 TTL/single-flight 缓存、探针模型名去 Material 图标后缀、浏览器路径复用的参数修正、已安装压缩包/临时目录清理，以及预热时以实际 `/health` 的 `delegate` 能力为准。
+2. **未知不再报绿**：Doctor 第 8 项仅在登录、输入区、`ui_mode` 与 `web_model` 均实际可观测时 PASS；本地化页面或无法识别的模式/模型返回 WARN 并给下一步。健康页的 Gemini 卡同样将“已登录但模式/模型未识别”标为降级，仍保留真实不一致时的明确原因；状态不再用配置值填补未观测值。
+3. **缓存与并发状态收紧**：Tailscale 检查缓存在启动/停止的入口与 `finally` 都失效，并用代次阻止失效前在途的旧结果回填；保存、接管密钥、打开浏览器和托管栈操作后刷新健康缓存。非重启保存只确认本次实际写入的字段，保存窗口内到达的外部 volatile 编辑仍由看守处理；持久化后抛异常不会提前盖章。
+4. **指向真实可达的地址**：关闭隧道时首次引导不再提供 Gemini 无法访问的回环 MCP 地址；端点更新提示只在仍有效的公网来源/方案实际变化时出现，Tailscale 生效时改旧的 Cloudflare 域名不会误导用户重写 Dev Mode。
+5. **前端低风险修复**：数字下拉保留数值类型；公网探活冷却计时器到期自清；各类保存反馈都按服务器标记追加端点变更提示。测试通过真实保存按钮和可注入的 `fetch` 验证提示链路，并保留窄屏、草稿、校验与真实设置页回归。
+6. **验证与交付记录**：本地保留清晰的 1.1.1 基线提交与 1.1.2 整合提交；7 个测试文件共 **173 条用例全部通过**。真实运行环境仍使用默认无头与 Tailscale Funnel，并保留本机显式开启的 `autoApproveCards`（新安装默认仍关闭）。1.1.2 仅本地整合，未推送或建 Release。详见验收记录。
+
+---
 ## 版本 1.1.1 变化
 
 1. **把 `@mention` 候选不匹配与真正的 CDP 故障分开**：新增纯函数 `parseMentionSelectionFailure(report)`，只解析并脱敏上游 `report.detail` 的结构化 stage/candidates（候选最多 10 个、每项最多 80 字，URL/长 token 不回显给结果）。当 `exitCode:12` 且 `stage=option_not_clicked` 时，说明 `@` 菜单已弹出、CDP 正常，插件不再 `ensureBrowserCdp` 或原样重跑：`retried:false`，`policy.status:"mention_not_found"`、`retryable:false`、`action:"check_gemini_connector"`，并附 `mentionFailure` 与安全恢复提示。保留 `exitCode:12` 和原始 `report` 以兼容调用方。
 2. **冷启动类阶段保留有界恢复，其余真实 CDP 故障不变**：`menu_not_found` / `chip_not_confirmed` 仍允许原有的一次浏览器就绪检查与重试；成功则正常返回，仍失败则返回 `mention_selection_failed` / `inspect_gemini_page` / `retryable:false`。真正的 CDP/页面未就绪或其他 exit 12 完全保留原有 `cdp_unavailable`、重试与提示。同步与 `async:true` 的结果共用同一派单出口。
-3. **严格 fail-closed，不替用户猜测连接器**：不模糊匹配、不自动改 `mention`、不注入 chip、不点另一个 App；该上游归类问题在 v0.8.0–v0.8.2 均存在，单纯升级二进制作不是本事故的已证实修复。设置项说明、内嵌首次引导与 README FAQ 同步提醒：迁移隧道或重建连接器后，以 Dev Mode 当前有效 App 的精确名称为准，清理旧的同名/近名项；或在有效连接器上用 `More options → Use now` 打开会话，再把该会话 URL 作为 `conversation` 续跑。
+3. **严格 fail-closed，不替用户猜测连接器**：不模糊匹配、不自动改 `mention`、不注入 chip、不点另一个 App；该上游归类问题在 v0.8.0–v0.8.2 均存在，单纯升级二进制不是本事故的已证实修复。设置项说明、内嵌首次引导与 README FAQ 同步提醒：迁移隧道或重建连接器后，以 Dev Mode 当前有效 App 的精确名称为准，清理旧的同名/近名项；或在有效连接器上用 `More options → Use now` 打开会话，再把该会话 URL 作为 `conversation` 续跑。
 4. **验证与交付记录**：保留全部 152 条旧测试，新增 4 条；详见 [docs/DETAIL.md](docs/DETAIL.md) 的 1.1.1 节和验收记录。未修改上游二进制、未放宽登录/授权/白名单/密钥边界。
 
 ---

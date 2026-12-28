@@ -14,6 +14,7 @@ import { runDoctor } from "../lib/doctor.mjs";
 import { resolveDelegateExitCode } from "../lib/dispatcher.mjs";
 import { isLoopbackUrl, parseWindowsProxyServer, toProxyUrl, currentProxySettings, formatFetchError, redactMcpToken } from "../lib/proxy-fetch.mjs";
 import { isToolsListRequest, startProxy, sanitizeCandidates, appendLogWithRotate, LOG_ROTATE_MAX_BYTES } from "../lib/proxy.mjs";
+import { getSetupGuide } from "../lib/cua-guides.mjs";
 import { apply as applyPlugin, createDelegateJobId, delegateJobPaths, getDelegateJobStatus, startDelegateJob, pruneDelegateJobs } from "../index.js";
 
 test("normalizeHostname strips scheme, path, whitespace and trailing dot", () => {
@@ -1560,3 +1561,137 @@ test("a genuine CDP outage keeps its original relaunch, retry and cdp_unavailabl
   });
 });
 
+
+test("doWarmup includes delegate tools when live gateway /health reports delegate=true despite allowlist default", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-warmup-live-"));
+  const cleanups = [];
+  const tools = {};
+  const gw = http.createServer((req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok", version: "0.8.0", tools: 18, delegate: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => gw.listen(0, "127.0.0.1", resolve));
+  try {
+    const gwPort = gw.address().port;
+    const allowlistPath = path.join(tmp, "allowlist.toml");
+    fs.writeFileSync(allowlistPath, "enable_delegate = false\n[presets.git_readonly]\nread_only = true\nprogram = \"git\"\n");
+    const raw = {
+      autoStart: false, gemlatchDir: tmp, workspace: tmp, allowlistPath, gatewayPort: gwPort,
+      enableTunnel: false, enableBrowserAutoLaunch: false, watchdogEnabled: false,
+      logDir: path.join(tmp, "logs"), runtimeDir: path.join(tmp, "runtime"),
+    };
+    applyPlugin({
+      effect(fn) { const d = fn(); if (typeof d === "function") cleanups.push(d); },
+      tools: { register(def) { tools[def.name] = def; return () => {}; } },
+      get() { return undefined; },
+    }, raw);
+    const res = await tools.gemlatch_setup.execute({ action: "warmup", run: false });
+    assert.equal(res.ran, false);
+    assert.ok(res.expected.includes("get_pending_task"));
+    assert.ok(res.expected.includes("report_task_done"));
+    assert.ok(res.expected.includes("scoped_exec"));
+  } finally {
+    for (const d of cleanups.reverse()) { try { await d(); } catch {} }
+    await new Promise((resolve) => gw.close(resolve));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("supervisor rotates oversized suite log only when no managed child process is open", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-suitelog-rot-"));
+  try {
+    const cfg = normalizeConfig({ gemlatchDir: tmp, workspace: tmp, logDir: path.join(tmp, "logs"), runtimeDir: path.join(tmp, "runtime") });
+    const sup = new GemLatchSupervisor(cfg);
+    fs.mkdirSync(cfg.logDir, { recursive: true });
+    fs.writeFileSync(sup.logPath, "x".repeat(2048));
+    sup.gateway = { pid: 99999 };
+    assert.equal(sup._rotateLogIfOversized(1024), false, "must not rotate while gateway holds log fd");
+    sup.gateway = null;
+    assert.equal(sup._rotateLogIfOversized(1024), true);
+    assert.equal(fs.existsSync(sup.logPath), false);
+    assert.equal(fs.statSync(sup.logPath + ".1").size, 2048);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("getSetupGuide renders a valid Tailscale endpoint template instead of https:///mcp/<key>", () => {
+  const tsCfg = normalizeConfig({ tunnelProvider: "tailscale", tailscalePort: 8443, hostname: "" });
+  const guide = getSetupGuide(tsCfg, "devmode_sync");
+  const joined = guide.manualSteps.join("\n");
+  assert.doesNotMatch(joined, /https:\/\/\/mcp\//);
+  assert.match(joined, /\.ts\.net:8443\/mcp\/<key>/);
+});
+
+ test("doctor returns WARN instead of PASS when even a successful probe cannot observe the UI mode", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-doctor-unknown-"));
+  const probeServer = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+  const closed = async (server) => new Promise((resolve) => server.close(resolve));
+  try {
+    fs.writeFileSync(path.join(dir, "gemlatch.exe"), "probe-placeholder");
+    fs.writeFileSync(path.join(dir, "allowlist.toml"), "enable_delegate = false\n");
+    const keyFile = path.join(dir, "secret.key"); fs.writeFileSync(keyFile, "A".repeat(43));
+    await new Promise((resolve) => probeServer.listen(0, "127.0.0.1", resolve));
+    const unusedProxy = http.createServer(); const unusedGateway = http.createServer();
+    await new Promise((resolve) => unusedProxy.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve) => unusedGateway.listen(0, "127.0.0.1", resolve));
+    const proxyPort = unusedProxy.address().port; const gatewayPort = unusedGateway.address().port;
+    await closed(unusedProxy); await closed(unusedGateway);
+    const calls = [];
+    const cfg = normalizeConfig({ gemlatchDir: dir, workspace: dir, gemlatchExe: path.join(dir, "gemlatch.exe"), allowlistPath: path.join(dir, "allowlist.toml"), keyFile, enableTunnel: false, autoStart: false, enableBrowserAutoLaunch: false, watchdogEnabled: false, browserMode: "headless", cdpPort: probeServer.address().port, proxyPort, gatewayPort, logDir: path.join(dir, "logs"), runtimeDir: path.join(dir, "runtime") });
+    const doc = await runDoctor(cfg, { includePublic: false, includeCdp: true, execCmd: async (_exe, args) => { calls.push(args); if (Array.isArray(args) && args[0] === "task") return { stdout: JSON.stringify({ ok: true, probe: { logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "Neon keyboard_arrow_down", page_lang: "zh-CN" } }), stderr: "" }; return { stdout: "0", stderr: "" }; } });
+    const ck = doc.checks.find((c) => c.id === "8_cdp_gemini");
+    assert.ok(ck); assert.equal(ck.status, "WARN"); assert.match(ck.detail, /ui_mode=unknown, web_model=Neon, page_lang=zh-CN/); assert.match(ck.hint, /English \(US\)/); assert.match(ck.hint, /exit 13/);
+    assert.equal(calls.filter((a) => a[0] === "task" && a.includes("probe-cdp")).length, 1);
+    assert.equal(doc.summary.warn >= 1, true); assert.equal(doc.summary.fail, doc.checks.filter((c) => c.status === "FAIL").length);
+  } finally { probeServer.closeAllConnections?.(); if (probeServer.listening) await closed(probeServer); fs.rmSync(dir, { recursive: true, force: true }); }
+ });
+
+ test("getSetupGuide never offers a loopback MCP endpoint when the tunnel is disabled", () => {
+  const off = normalizeConfig({ enableTunnel: false, tunnelProvider: "auto", hostname: "legacy.example.com" });
+  const guide = getSetupGuide(off, "devmode_sync");
+  const joined = guide.manualSteps.join("\n");
+  assert.doesNotMatch(joined, /127\.0\.0\.1|localhost|https:\/\/\/mcp|\/mcp\/<key>/);
+  assert.match(joined, /disabled/); assert.match(joined, /HTTPS/); assert.match(joined, /Tailscale Funnel/);
+ });
+
+ test("both watchdog restart paths rotate the oversized suite log before a child can reopen it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-watchdog-log-"));
+  const realSetInterval = globalThis.setInterval; const realClearInterval = globalThis.clearInterval; const realSetTimeout = globalThis.setTimeout; const realClearTimeout = globalThis.clearTimeout;
+  let sup = null;
+  try {
+    const cfg = normalizeConfig({ gemlatchDir: dir, workspace: dir, enableTunnel: true, tunnelProvider: "tailscale", tailscaleExe: "Z:\\no-tailscale.exe", logDir: path.join(dir, "logs"), runtimeDir: path.join(dir, "runtime"), watchdogEnabled: true, watchdogIntervalMs: 10000, watchdogMaxRestarts: 5 });
+    sup = new GemLatchSupervisor(cfg);
+    fs.mkdirSync(cfg.logDir, { recursive: true });
+    const big = Buffer.alloc(LOG_ROTATE_MAX_BYTES + 1, 120);
+    fs.writeFileSync(sup.logPath, big);
+    let tick = null; globalThis.setInterval = (fn) => { tick = fn; return { unref() {} }; }; globalThis.clearInterval = () => {};
+    sup.startWatchdog(); assert.equal(typeof tick, "function");
+    sup.startedAt = new Date().toISOString(); sup._portOpen = async () => false; sup.writeState = () => {};
+    let observed = null;
+    sup.startGateway = async () => { observed = { main: fs.existsSync(sup.logPath), backup: fs.existsSync(sup.logPath + ".1") }; return "started"; };
+    tick(); await sup.opChain;
+    assert.deepEqual(observed, { main: false, backup: true }, "the gateway crash restart rotates before spawning");
+    assert.equal(fs.statSync(sup.logPath + ".1").size >= big.length, true);
+    sup.stopWatchdog(); // clears the real tunnel-retry timer scheduled by the gateway tick above
+    fs.rmSync(sup.logPath + ".1", { force: true }); fs.writeFileSync(sup.logPath, big);
+    let scheduled = null; globalThis.setTimeout = (fn, ms) => { scheduled = { fn, ms }; return { unref() {} }; }; globalThis.clearTimeout = () => {};
+    sup.opChain = Promise.resolve(); sup.tunnelReconnects = 0; sup.gateway = null; sup.tunnel = null; sup.tailscaleFunnel = null; sup.external.clear();
+    sup._scheduleTunnelReconnect(); assert.equal(scheduled.ms, 5000);
+    let tunnelObserved = null;
+    sup.startTunnel = async () => { tunnelObserved = { main: fs.existsSync(sup.logPath), backup: fs.existsSync(sup.logPath + ".1") }; return "started"; };
+    sup.log = () => {};
+    scheduled.fn(); await sup.opChain;
+    assert.deepEqual(tunnelObserved, { main: false, backup: true }, "the tunnel reconnect rotates before spawning");
+    assert.equal(sup.tunnelReconnects, 1); assert.equal(sup.localCrashRestarts, 1, "the earlier gateway restart count is untouched");
+  } finally {
+    if (sup) { try { sup.stopWatchdog(); } catch {} }
+    globalThis.setInterval = realSetInterval; globalThis.clearInterval = realClearInterval; globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+ });

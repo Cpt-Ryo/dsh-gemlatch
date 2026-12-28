@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { normalizeConfig, normalizeHostname, readText, resolvePublicOrigin } from "./lib/config.mjs";
+import { normalizeConfig, normalizeHostname, readText } from "./lib/config.mjs";
 import { getSetupGuide } from "./lib/cua-guides.mjs";
 import { dispatchDelegate } from "./lib/dispatcher.mjs";
 import { runDoctor } from "./lib/doctor.mjs";
@@ -25,8 +25,9 @@ import {
   diffToolCoverage,
 } from "./lib/bootstrap.mjs";
 import { readMismatchCandidates, clearMismatchCandidatesFile } from "./lib/proxy.mjs";
-import { PLUGIN_VERSION, settingsSchema, editableConfigValues, computeConfigRevision, validateConfigPatch, analyzeConfigImpact, nonDefaultFields, DEFAULT_CONFIG_VALUES } from "./lib/settings-service.mjs";
-import { createHealthAggregator } from "./lib/health-aggregator.mjs";
+import { PLUGIN_VERSION, settingsSchema, editableConfigValues, computeConfigRevision, validateConfigPatch, analyzeConfigImpact, nonDefaultFields, publicEndpointChange, DEFAULT_CONFIG_VALUES } from "./lib/settings-service.mjs";
+import { createHealthAggregator, fetchLocalJson } from "./lib/health-aggregator.mjs";
+import { invalidateTailscaleInspectCache } from "./lib/tailscale.mjs";
 import { registerGemlatchRoutes } from "./lib/web-routes.mjs";
 import { deriveOnboardingState, registerSetupSkill } from "./lib/setup-skill.mjs";
 
@@ -309,6 +310,17 @@ export function apply(ctx, rawConfig) {
   const markApplied = () => {
     lastAppliedSnapshot = JSON.stringify(config);
   };
+  // A non-restarting save only owns the normalized fields that patch changed. Do not
+  // stamp unrelated edits that arrived during the save window: the watcher must see them.
+  const confirmPersistedFields = (touched, expected) => {
+    const snapshot = JSON.parse(lastAppliedSnapshot);
+    for (const key of touched) {
+      if (Object.prototype.hasOwnProperty.call(expected, key) && JSON.stringify(config[key]) === JSON.stringify(expected[key])) {
+        snapshot[key] = config[key];
+      }
+    }
+    lastAppliedSnapshot = JSON.stringify(snapshot);
+  };
   const refresh = () => {
     Object.assign(config, normalizeConfig(toPlain(rawConfig)));
   };
@@ -439,19 +451,24 @@ export function apply(ctx, rawConfig) {
       return await runAuto();
     } finally {
       settingsFormSaving = false;
+      healthAggregator.invalidate();
       markApplied();
     }
   }
 
   async function doOpenBrowser(forceVisible = false) {
     refresh();
-    const browser = await supervisor.ensureBrowserCdp(forceVisible);
-    let ready = false;
-    if (browser === "launched" || browser === "already-open") {
-      ready = await supervisor.waitGeminiReady(30000, { notLoggedInGraceProbes: 3 });
+    try {
+      const browser = await supervisor.ensureBrowserCdp(forceVisible);
+      let ready = false;
+      if (browser === "launched" || browser === "already-open") {
+        ready = await supervisor.waitGeminiReady(30000, { notLoggedInGraceProbes: 3 });
+      }
+      const probe = await probeCdp(config);
+      return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
+    } finally {
+      healthAggregator.invalidate();
     }
-    const probe = await probeCdp(config);
-    return { browser, geminiReady: ready, probe, cdpPort: config.cdpPort };
   }
 
   function proxyToolCounts() {
@@ -472,7 +489,13 @@ export function apply(ctx, rawConfig) {
     const allowlist = readText(config.allowlistPath);
     const readOnlyPreset = pickReadOnlyPreset(allowlist);
     const allowlistCfg = parseAllowlistPresets(allowlist);
-    const delegateEnabled = allowlistCfg.enableDelegate === true;
+    let delegateEnabled = allowlistCfg.enableDelegate === true;
+    if (!delegateEnabled) {
+      try {
+        const gw = await fetchLocalJson(config.gatewayPort, "/health", 1500);
+        if (gw && gw.status === "ok" && gw.delegate === true) delegateEnabled = true;
+      } catch {}
+    }
     const expected = warmupExpectedTools({ readOnlyPreset, delegateEnabled });
     const prompt = buildWarmupPrompt(config, { readOnlyPreset, delegateEnabled });
     const run = args.run === undefined ? true : Boolean(args.run);
@@ -528,6 +551,7 @@ export function apply(ctx, rawConfig) {
     clearMismatchCandidatesFile(config.runtimeDir);
     const stopped = await supervisor.stop();
     const started = await supervisor.start("adopt_key");
+    healthAggregator.invalidate();
     return {
       ok: isStartResultOk(started, config),
       adopted: { keyPrefix: adopted.keyPrefix, keyLen: adopted.keyLen, backup: adopted.backupPath },
@@ -683,16 +707,16 @@ export function apply(ctx, rawConfig) {
       const afterPredicted = normalizeConfig({ ...beforeRaw, ...next });
       const impact = analyzeConfigImpact(beforeNormalized, afterPredicted, changedKeys);
       const warnings = checked.warnings || [];
-      const publicOriginBefore = resolvePublicOrigin(beforeNormalized);
-      const publicOriginAfter = resolvePublicOrigin(afterPredicted);
-      const providerChanged = beforeNormalized.effectiveTunnelProvider !== afterPredicted.effectiveTunnelProvider;
-      const endpointChanged = Boolean(providerChanged || (publicOriginBefore && publicOriginAfter && publicOriginBefore !== publicOriginAfter) || changedKeys.some((k) => ["hostname", "tailscaleHostname", "tailscalePort"].includes(k)));
+      const endpointChanged = publicEndpointChange(beforeNormalized, afterPredicted, { tailscaleDnsName: supervisor.status().tailscaleDnsName || "" });
       const endpointChangedHint = endpointChanged
         ? "隧道方案或公网地址已变化：请在对话中运行 gemlatch_setup action=guide 获取新地址并在 Gemini Developer Mode 更新（本机密钥未变，完整地址不会显示在本页或日志中）。"
         : "";
       const nowIso = () => new Date().toISOString();
       settingsFormSaving = true;
       let persisted = false;
+      let restartAttempted = false;
+      let restarted = false;
+      const appliedFieldKeys = Object.keys(afterPredicted).filter((k) => JSON.stringify(beforeNormalized[k]) !== JSON.stringify(afterPredicted[k]));
       try {
         try {
           await editor.edit(entry, (current) => ({ ...current, ...next }));
@@ -704,11 +728,10 @@ export function apply(ctx, rawConfig) {
         persisted = true;
         await new Promise((resolve) => setTimeout(resolve, 250));
         refresh();
+        invalidateTailscaleInspectCache();
         healthAggregator.invalidate();
         const afterRaw = rawEditableValues();
         const revision = computeConfigRevision(afterRaw);
-        let restarted = false;
-        let restartAttempted = false;
         let st = await inspectSetup(config);
         let stateStatus = "applied";
         let lastError = "";
@@ -776,16 +799,23 @@ export function apply(ctx, rawConfig) {
           out.supervisor = supervisor.status();
           out.nextAction = nextActionText(st.stage, config, st.endpoint);
         }
+        // A restart flow stamps the snapshot itself (applySavedConfig). A non-restarting
+        // save acknowledges only the fields it actually persisted and checked.
+        if (!restartAttempted) confirmPersistedFields(appliedFieldKeys, afterPredicted);
         log("settings-saved", { source, keys: changedKeys, restartRequested, restartAttempted, restarted, savedState });
         return out;
       } catch (err) {
         const message = (persisted ? "配置已写入，但应用过程中出错：" : "保存配置失败：") + shortPublicError(err);
         setApplyState({ status: "failed", updatedAt: nowIso(), savedAt: applyState.savedAt, lastError: message, pendingRestart: false, needsBrowserRestart: false, pendingKeys: [] });
         if (persisted) {
-          refresh();
+          // Persisted, but application did not converge. Never stamp the snapshot here:
+          // leave the 2s watcher free to retry after the transient failure clears.
+          try { refresh(); } catch {}
+          invalidateTailscaleInspectCache();
           healthAggregator.invalidate();
-          const st = await inspectSetup(config);
-          return { ok: true, code: "saved", saved: next, revision: currentRevision(), restarted: false, restartRequested, restartAttempted: false, stage: st.stage, warnings, impact, endpointChanged, endpointChangedHint, needsBrowserRestart: Boolean(impact.needsBrowserRestart), applyState: publicApplyState(), savedState: "saved_stack_failed", health: await healthAggregator.collect("fast"), downloads: getDownloadStatus() };
+          let st; try { st = await inspectSetup(config); } catch { st = { stage: "unknown" }; }
+          let health = null; try { health = await healthAggregator.collect("fast"); } catch {}
+          return { ok: true, code: "saved", saved: next, revision: currentRevision(), restarted, restartRequested, restartAttempted, stage: st.stage, warnings, impact, endpointChanged, endpointChangedHint, needsBrowserRestart: Boolean(impact.needsBrowserRestart), applyState: publicApplyState(), savedState: "saved_stack_failed", health, downloads: getDownloadStatus() };
         }
         return { ok: false, code: "save_failed", httpStatus: 500, message, error: "save_failed" };
       } finally {
@@ -830,18 +860,24 @@ export function apply(ctx, rawConfig) {
             return jsonSafe({ hostname: config.effectiveTunnelProvider === "tailscale" ? (config.tailscaleHostname || supervisor.status().tailscaleDnsName || "") : config.hostname, tunnelProvider: config.effectiveTunnelProvider, providerSource: config.providerSource, enableTunnel: config.enableTunnel, endpoint: supervisor.endpoint() });
           }
           if (args.action === "ensure_browser") {
-            return jsonSafe({ browser: await supervisor.ensureBrowserCdp(), cdpPort: config.cdpPort });
+            try { return jsonSafe({ browser: await supervisor.ensureBrowserCdp(), cdpPort: config.cdpPort }); } finally { healthAggregator.invalidate(); }
           }
           if (args.action === "start") {
-            return jsonSafe({ started: await supervisor.start("tool"), status: supervisor.status() });
+            const started = await supervisor.start("tool");
+            healthAggregator.invalidate();
+            return jsonSafe({ started, status: supervisor.status() });
           }
           if (args.action === "stop") {
-            return jsonSafe({ stopped: await supervisor.stop(), status: supervisor.status() });
+            const stopped = await supervisor.stop();
+            healthAggregator.invalidate();
+            return jsonSafe({ stopped, status: supervisor.status() });
           }
           if (args.action === "restart") {
             await supervisor.stop();
             refresh();
-            return jsonSafe({ restarted: await supervisor.start("tool-restart"), status: supervisor.status() });
+            const restarted = await supervisor.start("tool-restart");
+            healthAggregator.invalidate();
+            return jsonSafe({ restarted, status: supervisor.status() });
           }
           return jsonSafe(supervisor.status());
         },
@@ -1026,20 +1062,25 @@ export function apply(ctx, rawConfig) {
   }
 
   ctx.effect(() => {
+    let disposed = false;
     if (config.autoStart) {
       (async () => {
         try {
           await ensureLocalAssets(config, (m) => log("bootstrap-asset", { message: m }));
+          if (disposed) return;
           refresh();
           let st = await inspectSetup(config);
+          if (disposed) return;
           if (st.stage === "cloudflare_provision") {
             const p = await provisionCloudflare(config);
             log("bootstrap-provision", { ok: p && p.ok });
+            if (disposed) return;
             if (p && p.ok) {
               refresh();
               st = await inspectSetup(config);
             }
           }
+          if (disposed) return;
           if (st.stage === "ready") {
             await supervisor.start("plugin-activate");
           } else {
@@ -1051,6 +1092,7 @@ export function apply(ctx, rawConfig) {
       })();
     }
     return () => {
+      disposed = true;
       cancelCloudflareLogin();
       return supervisor.stop();
     };

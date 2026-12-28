@@ -106,7 +106,7 @@ test("fresh installs resolve to Tailscale, legacy Cloudflare is preserved, expli
 });
 
 test("settings expose 38 fields with provider-scoped visibility, validation and restart impact", () => {
-  assert.equal(PLUGIN_VERSION, "1.1.1"); assert.equal(SETTINGS_FIELDS.length, 38);
+  assert.equal(PLUGIN_VERSION, "1.1.2"); assert.equal(SETTINGS_FIELDS.length, 38);
   for (const k of ["tunnelProvider", "tailscalePort", "tailscaleExe", "tailscaleHostname"]) assert.ok(SETTINGS_FIELDS.some((f) => f.key === k), k);
   const scoped = Object.fromEntries(SETTINGS_FIELDS.filter((f) => f.visibleWhen).map((f) => [f.key, f.visibleWhen.effectiveProvider]));
   for (const k of ["hostname", "tunnelName", "tunnelId", "tunnelProtocol", "cloudflaredExe", "cloudflaredConfig"]) assert.deepEqual(scoped[k], ["cloudflare"], k);
@@ -306,4 +306,35 @@ test("supervisor reports provider ownership and separates reconnect counters fro
     const off = new GemLatchSupervisor(isolated(dir, { enableTunnel: false }));
     assert.equal(off.status().tunnelProvider, "none"); assert.equal(off.status().tunnel, "tunnel:disabled");
   } finally { clearTimeout(timer); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Tailscale inspection cache reuses fresh results, expires on TTL, and fences invalidated in-flight work", async () => {
+  let now = 1000; let loads = 0; const waiting = [];
+  const cache = ts.createTailscaleInspectionCache({ ttlMs: 5000, now: () => now });
+  const load = () => { loads += 1; return new Promise((resolve) => waiting.push(resolve)); };
+  const first = cache.run("profile-a", load); const shared = cache.run("profile-a", load);
+  assert.equal(loads, 1, "concurrent misses for the same key share one probe");
+  waiting[0]({ state: "ready" });
+  const [a, b] = await Promise.all([first, shared]);
+  assert.equal(a.state, "ready"); assert.equal(b.state, "ready"); assert.notEqual(a, b, "callers get independent shallow copies");
+  assert.equal((await cache.run("profile-a", load)).state, "ready"); assert.equal(loads, 1, "fresh cache avoids another CLI call");
+  now += 4999; await cache.run("profile-a", load); assert.equal(loads, 1);
+  now += 1; const expired = cache.run("profile-a", load); assert.equal(loads, 2, "TTL boundary starts a new read");
+  cache.invalidate();
+  const fresh = cache.run("profile-a", load); assert.equal(loads, 3, "invalidating also stops joining an older in-flight probe");
+  waiting[1]({ state: "old-inflight" }); assert.equal((await expired).state, "old-inflight", "the original caller still receives its own result");
+  waiting[2]({ state: "fresh-after-invalidate" }); assert.equal((await fresh).state, "fresh-after-invalidate");
+  assert.equal((await cache.run("profile-a", load)).state, "fresh-after-invalidate", "the old generation must not repopulate after the new one"); assert.equal(loads, 3);
+  const other = cache.run("profile-b", load); waiting[3]({ state: "other" }); assert.equal((await other).state, "other"); assert.equal(loads, 4, "keys are isolated");
+});
+
+test("Tailscale start and stop wrappers invalidate the cache on entry and again in finally", () => {
+  const text = fs.readFileSync(new URL("../lib/tailscale.mjs", import.meta.url), "utf8");
+  for (const name of ["startTailscaleFunnelDetailed", "stopTailscaleFunnelDetailed"]) {
+    const start = text.indexOf("export async function " + name + "(");
+    assert.ok(start >= 0);
+    const block = text.slice(start, text.indexOf("\n}\n", start) + 3);
+    assert.match(block, /invalidateTailscaleInspectCache\(\);/);
+    assert.match(block, /try \{\s*return await [A-Za-z]+Uncached\(config, deps\);\s*\} finally \{[\s\S]*invalidateTailscaleInspectCache\(\);/);
+  }
 });

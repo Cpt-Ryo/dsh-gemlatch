@@ -9,7 +9,7 @@ import { normalizeConfig } from "../lib/config.mjs";
 import {
   PLUGIN_VERSION, SETTINGS_GROUPS, SETTINGS_FIELDS, SETTINGS_FIELD_KEYS, DEFAULT_CONFIG_VALUES, EFFECT_SCOPE_LABELS,
   settingsSchema, settingsField, computeConfigRevision, editableConfigValues, validateConfigPatch, analyzeConfigImpact,
-  nonDefaultFields,
+  nonDefaultFields, publicEndpointChange,
 } from "../lib/settings-service.mjs";
 import {
   aggregateOverall, HEALTH_CARD_ORDER, HEALTH_TITLES, buildSetupHealth, buildGatewayHealth, buildProxyHealth,
@@ -17,6 +17,7 @@ import {
   summarizeApprovalAudit, loadRedactionSecrets, redactHealthText, redactHealthValue, createHealthAggregator, parseHealthDetail,
 } from "../lib/health-aggregator.mjs";
 import { API_PREFIX, MAX_CONFIG_BODY_BYTES, registerGemlatchRoutes, isSameOriginWrite } from "../lib/web-routes.mjs";
+import { normalizeProbeWebModel, evaluateGeminiProbe } from "../lib/doctor.mjs";
 
 function tmpDir(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)); }
 const NOW = Date.parse("2026-12-24T01:00:00.000Z");
@@ -39,7 +40,7 @@ function healthyStatus(extra = {}) {
 function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 test("settings metadata covers all 38 real DSH config fields, defaults, ranges and six groups", () => {
-  assert.equal(PLUGIN_VERSION, "1.1.1");
+  assert.equal(PLUGIN_VERSION, "1.1.2");
   assert.equal(SETTINGS_FIELDS.length, 38);
   assert.equal(new Set(SETTINGS_FIELD_KEYS).size, 38);
   assert.deepEqual([...SETTINGS_FIELD_KEYS].sort(), Object.keys(Config.dict).sort());
@@ -207,8 +208,16 @@ test("tunnel, browser and Gemini mappings cover idle, warnings, public failure a
   item = buildGeminiHealth(BASE_CONFIG, true, checks("PASS", "logged_in=true, input_ready=true, ui_mode=chat, web_model=Other"), false, NOW, "");
   assert.equal(item.status, "degraded");
   item = buildGeminiHealth(BASE_CONFIG, true, checks("PASS", "logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon"), false, NOW, "");
-  assert.equal(item.status, "ok", "unknown actual fields from the probe must not be treated as drift");
+  assert.equal(item.status, "degraded", "unknown actual fields must never be treated as normal");
+  assert.match(item.summary, /ui_mode 未识别/);
+  assert.doesNotMatch(item.summary, /chat \/ Neon/);
+  assert.match(item.hint, /页面是否已完成加载/);
+  assert.equal(buildGeminiHealth(BASE_CONFIG, true, checks("PASS", "logged_in=true, input_ready=true, ui_mode=chat, web_model=unknown"), false, NOW, "").status, "degraded");
   assert.equal(buildGeminiHealth(BASE_CONFIG, true, checks("WARN", "logged_in=false, input_ready=false"), false, NOW, "").status, "degraded");
+  item = buildGeminiHealth(BASE_CONFIG, true, checks("WARN", "logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon, page_lang=en"), false, NOW, "");
+  assert.equal(item.status, "degraded", "a WARN Doctor verdict from an unobserved mode never becomes healthy");
+  assert.match(item.summary, /已登录且输入区就绪/); assert.match(item.summary, /未通过（WARN）/);
+  assert.doesNotMatch(item.summary, /可能未登录或输入区未就绪/);
   assert.equal(buildGeminiHealth(BASE_CONFIG, false, checks("WARN", "logged_in=false"), false, NOW, "").status, "unknown");
   item = buildGeminiHealth(BASE_CONFIG, true, null, false, NOW, "");
   assert.equal(item.status, "unknown"); assert.match(item.hint, /刷新状态/);
@@ -481,7 +490,7 @@ test("real plugin apply serves settings state, validates, persists through confi
     const url = API_PREFIX + "/state";
     let r = await httpRequest(srv.port, { path: url }); assert.equal(r.status, 200);
     let state = JSON.parse(r.text);
-    assert.equal(state.ok, true); assert.equal(state.version, "1.1.1"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
+    assert.equal(state.ok, true); assert.equal(state.version, "1.1.2"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
     assert.equal(state.config.watchdogIntervalMs, 15000); assert.equal(state.config.browserMode, "headless"); assert.equal(state.applyState.status, "idle");
     assert.equal(state.health.items.length, 8); assert.equal(state.health.items.find((i) => i.id === "gemini_web").status, "unknown"); assert.notEqual(state.health.overall, "ok");
     assert.equal(state.onboarding.needsSetup, true, "fresh incomplete config is invited to use the guide"); assert.equal(state.onboarding.skillAvailable, true); assert.equal(state.onboarding.skillName, "gemlatch-setup"); assert.equal(state.onboarding.provider, "none", "the fixture disables the tunnel"); assert.match(state.onboarding.summary, /尚未/);
@@ -519,3 +528,203 @@ test("real plugin apply serves settings state, validates, persists through confi
     await srv.close(); fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("parseHealthDetail strips Material Icon ligatures and preserves spaced model names", () => {
+  assert.equal(normalizeProbeWebModel("Neon keyboard_arrow_down"), "Neon");
+  assert.equal(normalizeProbeWebModel("2.5 Pro expand_more"), "2.5 Pro");
+  assert.deepEqual(
+    parseHealthDetail("logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon keyboard_arrow_down, page_lang=zh-CN"),
+    { logged_in: "true", input_ready: "true", ui_mode: "unknown", web_model: "Neon", page_lang: "zh-CN" }
+  );
+  assert.deepEqual(
+    parseHealthDetail("logged_in=true, input_ready=true, ui_mode=task, web_model=2.5 Pro"),
+    { logged_in: "true", input_ready: "true", ui_mode: "task", web_model: "2.5 Pro" }
+  );
+});
+
+test("buildGeminiHealth warns on non-English page with unknown ui_mode instead of faking configured uiMode", () => {
+  const checks = (detail) => ({ checks: [{ id: "8_cdp_gemini", status: "PASS", detail }] });
+  const zhUnknown = buildGeminiHealth(
+    BASE_CONFIG,
+    true,
+    checks("logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon keyboard_arrow_down, page_lang=zh-CN"),
+    false,
+    NOW,
+    ""
+  );
+  assert.equal(zhUnknown.status, "degraded");
+  assert.equal(zhUnknown.metrics.pageLang, "zh-CN");
+  assert.equal(zhUnknown.metrics.pageWebModel, "Neon");
+  assert.match(zhUnknown.hint, /English \(US\)/);
+  assert.match(zhUnknown.hint, /exit 13/);
+
+  const enUnknown = buildGeminiHealth(
+    BASE_CONFIG,
+    true,
+    checks("logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon, page_lang=en-US"),
+    false,
+    NOW,
+    ""
+  );
+  assert.equal(enUnknown.status, "degraded");
+  assert.match(enUnknown.summary, /ui_mode 未识别/);
+  assert.doesNotMatch(enUnknown.summary, /chat \/ Neon/);
+  assert.doesNotMatch(enUnknown.hint, /English \(US\)/);
+  assert.match(enUnknown.hint, /页面是否已完成加载/);
+  const modelUnknown = buildGeminiHealth(BASE_CONFIG, true, checks("logged_in=true, input_ready=true, ui_mode=chat, web_model=unknown, page_lang=en-US"), false, NOW, "");
+  assert.equal(modelUnknown.status, "degraded");
+  assert.match(modelUnknown.summary, /模型未识别/);
+  assert.match(modelUnknown.hint, /模型/);
+});
+
+test("saving through settings API without stack restart marks snapshot applied so the 2s watcher does not bounce the stack", { timeout: 6000 }, async () => {
+  const tmp = tmpDir("gemlatch-v110-no-bounce-");
+  const cleanups = [];
+  const web = fakeWebServer();
+  const raw = {
+    autoStart: false,
+    gemlatchDir: tmp,
+    workspace: tmp,
+    hostname: "",
+    enableTunnel: false,
+    enableBrowserAutoLaunch: false,
+    watchdogEnabled: false,
+    autoApproveCards: false,
+    logDir: path.join(tmp, "logs"),
+    runtimeDir: path.join(tmp, "runtime"),
+  };
+  const ctx = {
+    effect(fn) { const dispose = fn(); if (typeof dispose === "function") cleanups.push(dispose); return dispose; },
+    tools: { register() { return () => {}; } },
+    get(name) {
+      if (name === "configEditor") {
+        return {
+          edit(_entry, updater) {
+            const next = updater({ ...raw });
+            for (const k of Object.keys(raw)) delete raw[k];
+            Object.assign(raw, JSON.parse(JSON.stringify(next)));
+            return Promise.resolve();
+          },
+        };
+      }
+      return undefined;
+    },
+    fiber: { entry: { id: "test" } },
+    inject(deps, callback) {
+      if (Array.isArray(deps) && deps[0] === "webServer") {
+        callback({ effect(fn) { const dispose = fn(); if (typeof dispose === "function") cleanups.push(dispose); return dispose; }, webServer: web });
+      }
+    },
+  };
+  applyPlugin(ctx, raw);
+  const srv = await serveRoutes(web);
+  try {
+    const stRes = await httpRequest(srv.port, { path: API_PREFIX + "/state" });
+    const rev = JSON.parse(stRes.text).revision;
+    const saveRes = await httpRequest(srv.port, {
+      method: "POST",
+      path: API_PREFIX + "/config",
+      headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:" + srv.port },
+      body: JSON.stringify({ patch: { autoApproveCards: true }, revision: rev, restart: false }),
+    });
+    assert.equal(saveRes.status, 200);
+    assert.equal(JSON.parse(saveRes.text).savedState, "saved_applied");
+    await delay(2300);
+    const logFile = path.join(raw.logDir, "gemlatch-suite.log");
+    const logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+    assert.doesNotMatch(logText, /settings-changed/, "2s watcher must not fire after a settings-page save");
+  } finally {
+    for (const dispose of cleanups.reverse()) { try { await dispose(); } catch {} }
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("doctor probe verdicts refuse to call unobserved UI modes or models healthy", () => {
+  const cfg = { uiMode: "chat", webModel: "Neon" };
+  const good = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "chat", web_model: "Neon keyboard_arrow_down", page_lang: "en-US" }, cfg);
+  assert.equal(good.status, "PASS");
+  assert.match(good.detail, /ui_mode=chat, web_model=Neon,/);
+  assert.equal(good.hint, null);
+  const zh = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "Neon", page_lang: "zh-CN" }, cfg);
+  assert.equal(zh.status, "WARN"); assert.match(zh.detail, /ui_mode=unknown/); assert.match(zh.hint, /English \(US\)/); assert.match(zh.hint, /exit 13/);
+  const en = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "Neon", page_lang: "en-US" }, cfg);
+  assert.equal(en.status, "WARN"); assert.match(en.hint, /after it finishes loading/); assert.doesNotMatch(en.hint, /English \(US\)/);
+  const model = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "chat", web_model: "unknown", page_lang: "en-US" }, cfg);
+  assert.equal(model.status, "WARN"); assert.match(model.detail, /web_model=unknown/); assert.match(model.hint, /webModel/);
+  assert.equal(evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "none", web_model: "unknown", page_lang: "en-US" }, cfg).status, "WARN");
+  const signedOut = evaluateGeminiProbe({ logged_in: false, input_ready: true, ui_mode: "chat", web_model: "Neon", page_lang: "en-US" }, cfg);
+  assert.equal(signedOut.status, "WARN"); assert.match(signedOut.detail, /logged_in=false/); assert.match(signedOut.hint, /signed-in/);
+  assert.equal(evaluateGeminiProbe({ logged_in: true, input_ready: false, ui_mode: "chat", web_model: "Neon" }, cfg).status, "WARN", "a ready UI alone cannot replace a usable input area");
+ });
+
+test("public endpoint hint ignores ignored Cloudflare fields and disabling but reports real origin changes", () => {
+  const raw = { tunnelProvider: "tailscale", enableTunnel: true, hostname: "legacy.example.com", tailscalePort: 443, workspace: process.cwd() };
+  const hints = { tailscaleDnsName: "box.tail123.ts.net" };
+  const ts = normalizeConfig(raw);
+  assert.equal(ts.effectiveTunnelProvider, "tailscale");
+  assert.equal(publicEndpointChange(ts, normalizeConfig({ ...raw, hostname: "renamed.example.com" }), hints), false);
+  assert.equal(publicEndpointChange(ts, normalizeConfig({ ...raw, tailscalePort: 8443 }), hints), true);
+  const off = normalizeConfig({ ...raw, enableTunnel: false });
+  assert.equal(off.effectiveTunnelProvider, "none");
+  assert.equal(publicEndpointChange(ts, off, hints), false, "disabling the tunnel does not ask to edit a stale Gemini URL");
+  assert.equal(publicEndpointChange(off, ts, hints), true, "enabling a tunnel introduces the first public origin");
+  const cf = normalizeConfig({ ...raw, tunnelProvider: "cloudflare", hostname: "cf.example.com" });
+  assert.equal(publicEndpointChange(ts, cf, hints), true);
+  assert.equal(publicEndpointChange(cf, normalizeConfig({ ...raw, tunnelProvider: "cloudflare", hostname: "cf2.example.com" }), hints), true);
+  assert.equal(publicEndpointChange(ts, normalizeConfig({ ...raw, uiMode: "chat" }), {}), false, "same unresolved provider is not evidence of a change");
+ });
+
+test("non-restarting saves confirm only touched fields so concurrent edits and post-persist failures still reach the watcher", { timeout: 20000 }, async () => {
+  const tmp = tmpDir("gemlatch-v112-save-race-");
+  const cleanups = []; let mode = "concurrent";
+  const web = fakeWebServer();
+  const raw = { autoStart: false, gemlatchDir: tmp, workspace: tmp, hostname: "", enableTunnel: false, enableBrowserAutoLaunch: false, watchdogEnabled: false, autoApproveCards: false, proxyPort: 44906, gatewayPort: 44907, cdpPort: 44922, logDir: path.join(tmp, "logs"), runtimeDir: path.join(tmp, "runtime") };
+  const ctx = {
+    effect(fn) { const dispose = fn(); if (typeof dispose === "function") cleanups.push(dispose); return dispose; },
+    tools: { register() { return () => {}; } },
+    get(name) {
+      if (name === "configEditor") return { edit(_entry, updater) {
+        const next = updater({ ...raw });
+        for (const k of Object.keys(raw)) delete raw[k];
+        Object.assign(raw, JSON.parse(JSON.stringify(next)));
+        if (mode === "concurrent") {
+          setTimeout(() => { raw.mention = "ConcurrentEdit"; }, 25);
+        } else if (mode === "failOnce") {
+          const value = raw.workspace; let failNext = true;
+          Object.defineProperty(raw, "workspace", { enumerable: true, configurable: true, get() { if (failNext) { failNext = false; throw new Error("injected post-persist volatile read failure"); } return value; }, set() {} });
+        }
+        return Promise.resolve();
+      } };
+      return undefined;
+    },
+    fiber: { entry: { id: "test" } },
+    inject(deps, callback) { if (Array.isArray(deps) && deps[0] === "webServer") callback({ effect(fn) { const dispose = fn(); if (typeof dispose === "function") cleanups.push(dispose); return dispose; }, webServer: web }); },
+  };
+  applyPlugin(ctx, raw);
+  const srv = await serveRoutes(web);
+  const post = (patch, revision) => httpRequest(srv.port, { method: "POST", path: API_PREFIX + "/config", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:" + srv.port }, body: JSON.stringify({ patch, revision, restart: false }) });
+  const logText = () => { const f = path.join(raw.logDir, "gemlatch-suite.log"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""; };
+  try {
+    let rev = JSON.parse((await httpRequest(srv.port, { path: API_PREFIX + "/state" })).text).revision;
+    let res = await post({ autoApproveCards: true }, rev);
+    assert.equal(res.status, 200); assert.equal(JSON.parse(res.text).savedState, "saved_applied");
+    assert.equal(raw.autoApproveCards, true); assert.equal(raw.mention, "ConcurrentEdit", "the edit landed during the save window");
+    await delay(2300);
+    assert.match(logText(), /settings-changed/, "an unrelated concurrent edit must still be observed and applied by the watcher");
+    assert.equal(raw.autoApproveCards, true); assert.equal(raw.mention, "ConcurrentEdit");
+    const countBeforeFailure = (logText().match(/settings-changed/g) || []).length;
+    rev = JSON.parse((await httpRequest(srv.port, { path: API_PREFIX + "/state" })).text).revision;
+    mode = "failOnce";
+    res = await post({ autoApproveCards: false }, rev);
+    const body = JSON.parse(res.text);
+    assert.equal(res.status, 200); assert.equal(body.ok, true); assert.equal(body.savedState, "saved_stack_failed");
+    assert.equal(body.applyState.status, "failed"); assert.match(body.applyState.lastError, /injected post-persist volatile read failure/);
+    assert.equal(raw.autoApproveCards, false, "the patch was persisted before the injected failure");
+    await delay(2300);
+    assert.ok((logText().match(/settings-changed/g) || []).length > countBeforeFailure, "a failed apply must not stamp the snapshot; the watcher retries it");
+  } finally {
+    for (const dispose of cleanups.reverse()) { try { await dispose(); } catch {} }
+    await srv.close(); fs.rmSync(tmp, { recursive: true, force: true });
+  }
+ });
