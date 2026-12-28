@@ -53,7 +53,7 @@ user-invocable: true
 ### 5. Gemini 网页端登录与 Custom MCP App
 
 1. 专用浏览器需要一次 Google 登录；headless 模式下用户看不到窗口时，用 `gemlatch_setup` 的 `{ "action": "open_browser" }` 请用户自己完成登录（若仍看不到窗口，让用户在设置页把 `browserMode` 临时改为 `visible`，保存并重开专用浏览器）。不要索取 Google 密码、验证码或 Cookie。
-2. 调用 `gemlatch_setup` 的 `{ "action": "guide" }`。从这次受信工具返回读取当前 `endpoint` 与 Developer Mode 指引，给用户可执行的短步骤：打开 `https://gemini.google.com/devmode`，登录后在 Developer Mode 创建/更新一个 Custom MCP App，名字精确等于 `mention`（默认 `Gemlatch`），URL/连接地址使用本次 guide 返回的 Streamable HTTP endpoint。
+2. 调用 `gemlatch_setup` 的 `{ "action": "guide" }`。从这次受信工具返回读取当前 `endpoint` 与 Developer Mode 指引，给用户可执行的短步骤：打开 `https://gemini.google.com/devmode`，登录后在 Developer Mode 创建/更新一个 Custom MCP App，名字精确等于 `mention`（默认 `Gemlatch`），URL/连接地址使用本次 guide 返回的 Streamable HTTP endpoint。**若从 Cloudflare 迁移到 Tailscale，或重建/更换过连接器：优先原地更新同一个 App；若账号里留下了旧的同名或近名连接器，请用户在 Dev Mode 删除或停用旧项，只保留当前有效的那个，避免 `@` 自动补全继续给出指向旧隧道的候选。** 不要为了让下拉匹配而把 `mention` 改成未确认的相似候选名。
 3. **完整 endpoint 内含访问密钥**：不要把它复制进最终摘要、报告、日志或新文件，不要在回复中重打完整密钥。只让用户从本次工具结果中复制，或从本机可信引导粘贴；提醒不要截图外传。切换隧道方案后公网地址会变，要回 Dev Mode 更新同一个 App。
 4. 连接后按应显示的工具数量与 `gemlatch_setup` guide／`gemlatch_doctor` 返回核对（当前版本通常约 18 个 MCP 工具，以实际返回为准），不要编造数字。
 

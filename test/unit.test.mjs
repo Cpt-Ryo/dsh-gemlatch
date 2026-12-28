@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { normalizeConfig, normalizeHostname, isValidHostname, detectBrowserPath, detectGemlatchDir, detectCloudflaredConfig, parseBoundedInt, MANAGED_CONFIG_MARKER } from "../lib/config.mjs";
-import { approvalBaselineIds, DEFAULT_DELEGATE_TOOLS, HUMAN_STOP_REASONS, AUTO_RECOVERY_STOP_REASONS, THINKING_CUTOFF_REASON, THINKING_CUTOFF_HINT, blocksOnPermissionPolicy, isLegacyConversationGate, shouldStopAutoRecovery, buildDelegateArgs, dispatchDelegate } from "../lib/dispatcher.mjs";
+import { approvalBaselineIds, DEFAULT_DELEGATE_TOOLS, HUMAN_STOP_REASONS, AUTO_RECOVERY_STOP_REASONS, THINKING_CUTOFF_REASON, THINKING_CUTOFF_HINT, MENTION_FAILURE_MAX_CANDIDATES, MENTION_FAILURE_TEXT_LIMIT, parseMentionSelectionFailure, blocksOnPermissionPolicy, isLegacyConversationGate, shouldStopAutoRecovery, buildDelegateArgs, dispatchDelegate } from "../lib/dispatcher.mjs";
 import { normalizeGeminiConversationUrl, conversationTitleLabel, normalizeConversationTitle, listOpenConversations, selectConversationByTitle, planConversationTarget, readSavedDelegateSession, ensureConversationTab } from "../lib/conversations.mjs";
 import http from "node:http";
 import crypto from "node:crypto";
@@ -1390,3 +1390,173 @@ test("an explicit legacy conversation retries without optional UI gates on the e
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+
+test("parseMentionSelectionFailure extracts only redacted stage and candidate evidence", () => {
+  const one = "Gemini Web could not confirm selection of @Gemlatch (stage=option_not_clicked, candidates=[Gemlatch cptlu])";
+  assert.deepEqual(parseMentionSelectionFailure({ detail: one }), { mention: "Gemlatch", stage: "option_not_clicked", candidates: ["Gemlatch cptlu"] });
+  assert.deepEqual(parseMentionSelectionFailure({ detail: "prefix: " + one + " suffix" }), { mention: "Gemlatch", stage: "option_not_clicked", candidates: ["Gemlatch cptlu"] });
+  assert.deepEqual(parseMentionSelectionFailure({ detail: "could not confirm selection of @My App (stage=chip_not_confirmed, candidates=[ My App ,  Other  ,, ])" }), { mention: "My App", stage: "chip_not_confirmed", candidates: ["My App", "Other"] });
+  assert.deepEqual(parseMentionSelectionFailure({ detail: "could not confirm selection of @Gemlatch (stage=menu_not_found)" }), { mention: "Gemlatch", stage: "menu_not_found", candidates: [] });
+  assert.deepEqual(parseMentionSelectionFailure({ detail: "could not confirm selection of @Gemlatch (stage=option_not_clicked, candidates=[])" }), { mention: "Gemlatch", stage: "option_not_clicked", candidates: [] });
+  for (const report of [null, undefined, {}, { detail: "" }, { detail: "CDP websocket refused" }, { detail: "Gemini Web could not confirm selection of @Gemlatch" }, { detail: 42 }, "text"]) {
+    assert.equal(parseMentionSelectionFailure(report), null);
+  }
+  const many = Array.from({ length: 14 }, (_, i) => "Candidate " + i).join(", ");
+  const capped = parseMentionSelectionFailure({ detail: "could not confirm selection of @Short (stage=option_not_clicked, candidates=[" + many + "])" });
+  assert.equal(capped.candidates.length, MENTION_FAILURE_MAX_CANDIDATES);
+  assert.equal(capped.candidates[9], "Candidate 9");
+  const longMention = "A B ".repeat(50).trim();
+  const longCandidate = "candidate " + "word ".repeat(30);
+  const bounded = parseMentionSelectionFailure({ detail: "could not confirm selection of @" + longMention + " (stage=option_not_clicked, candidates=[  " + longCandidate + "  ])" });
+  assert.equal(bounded.mention.length, MENTION_FAILURE_TEXT_LIMIT);
+  assert.equal(bounded.candidates[0].length, MENTION_FAILURE_TEXT_LIMIT);
+  assert.equal(bounded.candidates[0], longCandidate.replace(/\s+/g, " ").trim().slice(0, MENTION_FAILURE_TEXT_LIMIT));
+  const privateValue = "Z".repeat(43);
+  const hidden = parseMentionSelectionFailure({ detail: "could not confirm selection of @Gemlatch (stage=option_not_clicked, candidates=[Gemlatch https://private.example/mcp/" + privateValue + ", " + privateValue + "])" });
+  assert.equal(JSON.stringify(hidden).includes(privateValue), false);
+  assert.equal(JSON.stringify(hidden).includes("private.example"), false);
+  assert.match(hidden.candidates.join(" "), /redacted/);
+});
+
+async function withMentionDispatchHarness(fn) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-mention-failure-"));
+  const log = path.join(tmp, "calls.ndjson");
+  const script = [
+    "const fs = require(\"node:fs\");",
+    "const args = process.argv.slice(2);",
+    "fs.appendFileSync(process.env.GEMLATCH_TEST_LOG, JSON.stringify(args) + \"\\n\");",
+    "const mode = process.env.GEMLATCH_TEST_SCENARIO;",
+    "const count = fs.readFileSync(process.env.GEMLATCH_TEST_LOG, \"utf8\").trim().split(/\\r?\\n/).filter(Boolean).length;",
+    "function fail(detail) { console.log(JSON.stringify({ detail, exit_code: 12, ok: false, reason: \"cdp_unavailable\" })); process.exit(12); }",
+    "function ok() { console.log(JSON.stringify({ task_id: \"task_fake_mention\", status: \"completed\", exit_code: 0, summary: \"MENTION-RETRY-OK\" })); process.exit(0); }",
+    "if (mode === \"option\") fail(\"Gemini Web could not confirm selection of @Gemlatch (stage=option_not_clicked, candidates=[Gemlatch cptlu])\");",
+    "if (mode === \"menu-persist\") fail(\"Gemini Web could not confirm selection of @Gemlatch (stage=menu_not_found)\");",
+    "if (mode === \"menu-success\") { if (count === 1) fail(\"Gemini Web could not confirm selection of @Gemlatch (stage=menu_not_found)\"); ok(); }",
+    "if (mode === \"chip-persist\") fail(\"Gemini Web could not confirm selection of @Gemlatch (stage=chip_not_confirmed, candidates=[Gemlatch cptlu])\");",
+    "if (mode === \"cdp\") { if (count === 1) fail(\"CDP websocket connection refused\"); ok(); }",
+    "process.exit(1);",
+  ].join("\n");
+  fs.writeFileSync(path.join(tmp, "delegate"), script, "utf8");
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/json/version") res.end(JSON.stringify({ Browser: "Edg/159.0.0.0" }));
+    else if (req.url === "/json/list") res.end("[]");
+    else { res.statusCode = 404; res.end("{}"); }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const oldCwd = process.cwd();
+  const oldLog = process.env.GEMLATCH_TEST_LOG;
+  const oldScenario = process.env.GEMLATCH_TEST_SCENARIO;
+  let ensureCalls = 0;
+  let waitCalls = 0;
+  const supervisor = {
+    ensureBrowserCdp: async () => { ensureCalls += 1; return "already-open"; },
+    waitGeminiReady: async () => { waitCalls += 1; return true; },
+  };
+  const cfg = { gemlatchExe: process.execPath, gatewayPort: 3007, cdpPort: server.address().port, mention: "Gemlatch", uiMode: "chat", webModel: "Neon", workspace: tmp, enableBrowserAutoLaunch: false, autoApproveCards: false };
+  try {
+    process.chdir(tmp);
+    await fn({
+      reset: (scenario) => { fs.writeFileSync(log, ""); process.env.GEMLATCH_TEST_LOG = log; process.env.GEMLATCH_TEST_SCENARIO = scenario; ensureCalls = 0; waitCalls = 0; },
+      dispatch: () => dispatchDelegate(cfg, supervisor, { prompt: "hi", timeoutSec: 5 }),
+      calls: () => fs.readFileSync(log, "utf8").trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)),
+      ensureCalls: () => ensureCalls,
+      waitCalls: () => waitCalls,
+    });
+  } finally {
+    process.chdir(oldCwd);
+    if (oldLog === undefined) delete process.env.GEMLATCH_TEST_LOG; else process.env.GEMLATCH_TEST_LOG = oldLog;
+    if (oldScenario === undefined) delete process.env.GEMLATCH_TEST_SCENARIO; else process.env.GEMLATCH_TEST_SCENARIO = oldScenario;
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test("option_not_clicked fails once as mention_not_found without relaunching or retrying CDP", async () => {
+  await withMentionDispatchHarness(async (h) => {
+    h.reset("option");
+    const out = await h.dispatch();
+    assert.equal(out.ok, false);
+    assert.equal(out.exitCode, 12);
+    assert.equal(out.retried, false);
+    assert.equal(out.policy.status, "mention_not_found");
+    assert.equal(out.policy.retryable, false);
+    assert.equal(out.policy.action, "check_gemini_connector");
+    assert.deepEqual(out.mentionFailure, { mention: "Gemlatch", stage: "option_not_clicked", candidates: ["Gemlatch cptlu"] });
+    assert.match(out.policy.hint, /CDP is working/);
+    assert.match(out.policy.hint, /@ menu opened/);
+    assert.match(out.policy.hint, /Gemlatch cptlu/);
+    assert.match(out.policy.hint, /Do not blindly change mention/);
+    assert.match(out.policy.hint, /old or disabled connector/);
+    assert.match(out.policy.hint, /gemini\.google\.com\/devmode/);
+    assert.match(out.policy.hint, /More options -> Use now/);
+    assert.equal(out.policy.hint.includes("launch browser CDP"), false);
+    assert.equal(h.calls().length, 1);
+    assert.equal(h.ensureCalls(), 0);
+    // The one wait is the pre-existing cold-start readiness check before the CLI runs.
+    assert.equal(h.waitCalls(), 1);
+    assert.match(out.report.detail, /option_not_clicked/);
+    assert.equal(out.stderr, undefined);
+  });
+});
+
+test("menu_not_found and chip_not_confirmed retry once, then report mention_selection_failed", async () => {
+  await withMentionDispatchHarness(async (h) => {
+    h.reset("menu-success");
+    const recovered = await h.dispatch();
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.exitCode, 0);
+    assert.equal(recovered.retried, true);
+    assert.equal(recovered.policy.status, "completed");
+    assert.equal(recovered.mentionFailure, undefined);
+    assert.equal(h.calls().length, 2);
+    assert.equal(h.ensureCalls(), 1);
+    // One cold-start wait plus one readiness wait before the bounded retry.
+    assert.equal(h.waitCalls(), 2);
+
+    h.reset("menu-persist");
+    const menu = await h.dispatch();
+    assert.equal(menu.ok, false);
+    assert.equal(menu.exitCode, 12);
+    assert.equal(menu.retried, true);
+    assert.equal(menu.policy.status, "mention_selection_failed");
+    assert.equal(menu.policy.retryable, false);
+    assert.equal(menu.policy.action, "inspect_gemini_page");
+    assert.deepEqual(menu.mentionFailure, { mention: "Gemlatch", stage: "menu_not_found", candidates: [] });
+    assert.match(menu.policy.hint, /stage=menu_not_found/);
+    assert.match(menu.policy.hint, /devmode/);
+    assert.match(menu.policy.hint, /Do not blindly change mention/);
+    assert.equal(h.calls().length, 2);
+    assert.equal(h.ensureCalls(), 1);
+    assert.equal(h.waitCalls(), 2);
+
+    h.reset("chip-persist");
+    const chip = await h.dispatch();
+    assert.equal(chip.exitCode, 12);
+    assert.equal(chip.retried, true);
+    assert.equal(chip.policy.status, "mention_selection_failed");
+    assert.equal(chip.policy.retryable, false);
+    assert.equal(chip.policy.action, "inspect_gemini_page");
+    assert.deepEqual(chip.mentionFailure, { mention: "Gemlatch", stage: "chip_not_confirmed", candidates: ["Gemlatch cptlu"] });
+    assert.match(chip.policy.hint, /Gemlatch cptlu/);
+    assert.equal(h.calls().length, 2);
+    assert.equal(h.ensureCalls(), 1);
+    assert.equal(h.waitCalls(), 2);
+  });
+});
+
+test("a genuine CDP outage keeps its original relaunch, retry and cdp_unavailable policy", async () => {
+  await withMentionDispatchHarness(async (h) => {
+    h.reset("cdp");
+    const recovered = await h.dispatch();
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.retried, true);
+    assert.equal(recovered.policy.status, "completed");
+    assert.equal(recovered.mentionFailure, undefined);
+    assert.equal(h.calls().length, 2);
+    assert.equal(h.ensureCalls(), 1);
+    assert.equal(h.waitCalls(), 2);
+  });
+});
+

@@ -39,7 +39,7 @@ function healthyStatus(extra = {}) {
 function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 test("settings metadata covers all 38 real DSH config fields, defaults, ranges and six groups", () => {
-  assert.equal(PLUGIN_VERSION, "1.1.0");
+  assert.equal(PLUGIN_VERSION, "1.1.1");
   assert.equal(SETTINGS_FIELDS.length, 38);
   assert.equal(new Set(SETTINGS_FIELD_KEYS).size, 38);
   assert.deepEqual([...SETTINGS_FIELD_KEYS].sort(), Object.keys(Config.dict).sort());
@@ -481,7 +481,7 @@ test("real plugin apply serves settings state, validates, persists through confi
     const url = API_PREFIX + "/state";
     let r = await httpRequest(srv.port, { path: url }); assert.equal(r.status, 200);
     let state = JSON.parse(r.text);
-    assert.equal(state.ok, true); assert.equal(state.version, "1.1.0"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
+    assert.equal(state.ok, true); assert.equal(state.version, "1.1.1"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
     assert.equal(state.config.watchdogIntervalMs, 15000); assert.equal(state.config.browserMode, "headless"); assert.equal(state.applyState.status, "idle");
     assert.equal(state.health.items.length, 8); assert.equal(state.health.items.find((i) => i.id === "gemini_web").status, "unknown"); assert.notEqual(state.health.overall, "ok");
     assert.equal(state.onboarding.needsSetup, true, "fresh incomplete config is invited to use the guide"); assert.equal(state.onboarding.skillAvailable, true); assert.equal(state.onboarding.skillName, "gemlatch-setup"); assert.equal(state.onboarding.provider, "none", "the fixture disables the tunnel"); assert.match(state.onboarding.summary, /尚未/);

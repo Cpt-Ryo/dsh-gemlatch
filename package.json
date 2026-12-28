@@ -1,6 +1,6 @@
 {
   "name": "dsh-gemlatch",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "GemLatch for DeepSeek Harness with Tailscale Funnel by default and optional Cloudflare: in-app settings and read-only health overview, an embedded setup guide skill, managed gateway/proxy/tunnel watchdog, key-consistency checks, opt-in delegate-scoped Allow-card approvals, and error-aware Gemini web delegation.",
   "type": "module",
   "license": "MIT",
