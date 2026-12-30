@@ -2,7 +2,7 @@
 
 **在 DeepSeek Harness（DSH）里，让 Gemini 网页版帮你读代码、改项目。** 你只需要说出任务，剩下的浏览器启动、会话恢复、公网隧道和网关托管，都交给这个插件。
 
-`v1.1.3` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
+`v1.1.4` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
 
 ![GemLatch 如何把一句话变成 Gemini 对你的项目动手](docs/assets/overview.svg)
 
@@ -43,7 +43,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.3**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.3.tgz`。
+2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.4**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.4.tgz`。
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用只会自动准备 `gemlatch.exe`（v0.8.0，约 24 MB，下载并校验 SHA-256）与本地 `allowlist.toml` / `secret.key`（默认数据目录 `%USERPROFILE%\GemLatch`；本机已配置 `gemlatchDir` 时用该目录）。默认 Tailscale 方案使用官方已安装的 `tailscale.exe`，**不会要求域名、Cloudflare 授权，也不会下载 `cloudflared.exe`**。只有你显式选择 `tunnelProvider: "cloudflare"` 后，设置/健康页才会提示缺少 `cloudflared.exe`（2026.12.0，约 56 MB）并由 `gemlatch_setup action=auto` 下载校验；已经安装旧版 `gemlatch.exe` 的机器会在下一次检查本地资产时自动升级到 v0.8.0（升级前先 `gemlatch_stack action=stop` 释放旧 exe）。
 
 ### 方式 B：从 GitHub 仓库地址安装（本机必须先有 git）
@@ -186,7 +186,7 @@
 
 ### 内嵌初次配置技能 `gemlatch-setup`
 
-插件 1.1.3 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
+插件 1.1.4 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
 
 - 可以直接在 DSH 新会话输入 `/gemlatch-setup`，也可以从设置页的未配置卡片点击按钮自动开启会话。
 - 技能只给你一份有顺序的操作剧本：**先只读查看真实状态 → 解释选项并征求你的决定 → 仅保存你确认的字段 → 官方登录/授权由你本人 → 最后 `gemlatch_doctor` 全绿才收尾**。它不代填密码/验证码，不把完整 endpoint 或密钥写入摘要，也不会自动同意高风险选项。
@@ -346,9 +346,18 @@ test/unit.test.mjs / unit.cdp.test.mjs 既有行为回归（CLI/下载/看门狗
 npm test
 ```
 
-`npm test` 运行 8 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`、`test/unit.tab-hygiene.test.mjs`。**共 190 条用例**；1.1.1 原有的 156 条、1.1.2 的 17 条全部保留，1.1.3 新增 17 条（标签分类/规划、保留上限与单次关闭上限、保护会话与受保护标签、安全探针 fail-closed 与超时重试、并发守卫、健康卡片指标与降级、CDP 关闭原语），并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
+`npm test` 运行 8 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`、`test/unit.tab-hygiene.test.mjs`。**共 190 条用例**；1.1.1 原有的 156 条、1.1.2 的 17 条、1.1.3 的 17 条全部保留。1.1.4 在原有 doctor 探针、健康聚合与端到端体检用例上补充“旧版模式开关缺失（`not-exposed`）”正常态、已观测模式/模型漂移 WARN、未登录/输入未就绪/模型未知仍 fail-closed 的断言，并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
 
 真实界面运行还需按 [docs/DETAIL.md](docs/DETAIL.md) 的说明打包并在本机 DSH profile 安装。设置页上线前实测：宽屏深/浅色、390px 窄屏、真实键盘输入、校验错误草稿保留、保存并重启后 watchdog 值回原、未配置三态卡片、真实按钮拉起会话并加载技能。未在 README 中放入包含个人侧栏信息或密钥的原始全屏截图；`docs/assets/` 中为脱敏/裁切后的插件画面与自绘 SVG。
+
+---
+
+## 版本 1.1.4 变化
+
+1. **不再把已退役的 UI 模式开关报成长期 WARN**：`gemlatch_doctor` 的 `8_cdp_gemini` 过去总显示 `ui_mode=unknown` 并告警，提示“检查页面是否加载完”却永远无法消除。真机 `probe-cdp` 返回 `logged_in=true`、`input_ready=true`、`ready_state=complete`、`web_model=Neon`、`page_lang=en`，只有 `ui_mode: null`；当前英文 Gemini 输入区只有统一的 `Open mode picker, currently Neon`，没有旧版 Chat/Task 切换控件。上游 v0.8.0 与对照验证的 v0.8.3 都返回 `null`。1.1.4 在登录、输入区、英文页面与模型都已确认时，把缺失的旧模式开关记为 `ui_mode=not-exposed` 并判为 PASS；不猜测、不伪造为 chat 或 task。
+2. **真实异常仍然告警**：只有 `ui_mode=not-exposed` 是正常态。已观测到 `chat`/`task` 但与配置 `uiMode` 不同、页面 `web_model` 与配置 `webModel` 不同、模型未识别、非英文页面仍无法识别模式、未登录或输入区未就绪，都会继续 WARN 并给出可操作提示。健康页 `gemini_web` 卡只在模型与登录/输入均确认且模式不适用时显示正常；无法解释的 `ui_mode=unknown` 仍保持降级，不会误报全绿。
+3. **边界与兼容**：不修改上游 `gemlatch.exe`（仍固定 v0.8.0）、不新增设置项或依赖、不改默认值与派单的 legacy gate 回退逻辑；上游原始 `probe-cdp` 字段保持原样。修改集中在 `lib/doctor.mjs` 的 `evaluateGeminiProbe` 与 `lib/health-aggregator.mjs` 的 `buildGeminiHealth`。
+4. **验证与记录**：`npm test` 8 个测试文件 **190 条用例全部通过**；部署后本机 `gemlatch_doctor` 由 `10 PASS / 1 WARN` 变为 **11 PASS / 0 WARN / 0 FAIL**，`gemini_web` 健康卡恢复 `ok`。根因证据、测试范围与真机结果见 `docs/DETAIL.md`、`gemlatch/acceptance/gemlatch-acceptance-1.1.4.md` 与交接 §25。1.1.4 仅本地，未推送 GitHub、未建 tag 或 Release。
 
 ---
 

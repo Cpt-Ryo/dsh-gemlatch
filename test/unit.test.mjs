@@ -1628,7 +1628,7 @@ test("getSetupGuide renders a valid Tailscale endpoint template instead of https
   assert.match(joined, /\.ts\.net:8443\/mcp\/<key>/);
 });
 
- test("doctor returns WARN instead of PASS when even a successful probe cannot observe the UI mode", async () => {
+ test("doctor keeps WARN for non-English unknown mode and passes a ready English unified-picker page", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gemlatch-doctor-unknown-"));
   const probeServer = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
   const closed = async (server) => new Promise((resolve) => server.close(resolve));
@@ -1649,6 +1649,15 @@ test("getSetupGuide renders a valid Tailscale endpoint template instead of https
     assert.ok(ck); assert.equal(ck.status, "WARN"); assert.match(ck.detail, /ui_mode=unknown, web_model=Neon, page_lang=zh-CN/); assert.match(ck.hint, /English \(US\)/); assert.match(ck.hint, /exit 13/);
     assert.equal(calls.filter((a) => a[0] === "task" && a.includes("probe-cdp")).length, 1);
     assert.equal(doc.summary.warn >= 1, true); assert.equal(doc.summary.fail, doc.checks.filter((c) => c.status === "FAIL").length);
+    const callsEn = [];
+    const docEn = await runDoctor(cfg, { includePublic: false, includeCdp: true, execCmd: async (_exe, args) => { callsEn.push(args); if (Array.isArray(args) && args[0] === "task") return { stdout: JSON.stringify({ ok: true, probe: { logged_in: true, input_ready: true, ui_mode: null, web_model: "Neon keyboard_arrow_down", page_lang: "en", ready_state: "complete" } }), stderr: "" }; return { stdout: "0", stderr: "" }; } });
+    const ckEn = docEn.checks.find((c) => c.id === "8_cdp_gemini");
+    assert.ok(ckEn); assert.equal(ckEn.status, "PASS");
+    assert.match(ckEn.detail, /logged_in=true, input_ready=true, ui_mode=not-exposed, web_model=Neon, page_lang=en/);
+    assert.equal(ckEn.hint || "", "");
+    assert.equal(callsEn.filter((a) => a[0] === "task" && a.includes("probe-cdp")).length, 1);
+    assert.equal(docEn.summary.warn, doc.summary.warn - 1);
+    assert.equal(docEn.summary.pass, doc.summary.pass + 1);
   } finally { probeServer.closeAllConnections?.(); if (probeServer.listening) await closed(probeServer); fs.rmSync(dir, { recursive: true, force: true }); }
  });
 

@@ -40,7 +40,7 @@ function healthyStatus(extra = {}) {
 function delay(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 test("settings metadata covers all 38 real DSH config fields, defaults, ranges and six groups", () => {
-  assert.equal(PLUGIN_VERSION, "1.1.3");
+  assert.equal(PLUGIN_VERSION, "1.1.4");
   assert.equal(SETTINGS_FIELDS.length, 38);
   assert.equal(new Set(SETTINGS_FIELD_KEYS).size, 38);
   assert.deepEqual([...SETTINGS_FIELD_KEYS].sort(), Object.keys(Config.dict).sort());
@@ -212,6 +212,14 @@ test("tunnel, browser and Gemini mappings cover idle, warnings, public failure a
   assert.match(item.summary, /ui_mode 未识别/);
   assert.doesNotMatch(item.summary, /chat \/ Neon/);
   assert.match(item.hint, /页面是否已完成加载/);
+  item = buildGeminiHealth(BASE_CONFIG, true, checks("PASS", "logged_in=true, input_ready=true, ui_mode=not-exposed, web_model=Neon, page_lang=en"), false, NOW, "");
+  assert.equal(item.status, "ok", "the unified picker build has no legacy uiMode to verify; login, input and model are all confirmed");
+  assert.match(item.summary, /已登录 · 输入区就绪 · 模型 Neon（旧版 Chat\/Task 开关不存在，uiMode 不适用）/);
+  assert.equal(item.metrics.pageUiMode, "not-exposed");
+  assert.equal(item.metrics.uiModeApplicable, false);
+  assert.equal(item.metrics.configuredUiMode, "chat");
+  assert.match(item.hint, /旧版 Chat\/Task 开关不存在时 uiMode 不参与校验/);
+  assert.doesNotMatch(item.summary, /chat \/ Neon/);
   assert.equal(buildGeminiHealth(BASE_CONFIG, true, checks("PASS", "logged_in=true, input_ready=true, ui_mode=chat, web_model=unknown"), false, NOW, "").status, "degraded");
   assert.equal(buildGeminiHealth(BASE_CONFIG, true, checks("WARN", "logged_in=false, input_ready=false"), false, NOW, "").status, "degraded");
   item = buildGeminiHealth(BASE_CONFIG, true, checks("WARN", "logged_in=true, input_ready=true, ui_mode=unknown, web_model=Neon, page_lang=en"), false, NOW, "");
@@ -490,7 +498,7 @@ test("real plugin apply serves settings state, validates, persists through confi
     const url = API_PREFIX + "/state";
     let r = await httpRequest(srv.port, { path: url }); assert.equal(r.status, 200);
     let state = JSON.parse(r.text);
-    assert.equal(state.ok, true); assert.equal(state.version, "1.1.3"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
+    assert.equal(state.ok, true); assert.equal(state.version, "1.1.4"); assert.equal(state.writable, true); assert.equal(state.schemaMeta.fields.length, 38);
     assert.equal(state.config.watchdogIntervalMs, 15000); assert.equal(state.config.browserMode, "headless"); assert.equal(state.applyState.status, "idle");
     assert.equal(state.health.items.length, 8); assert.equal(state.health.items.find((i) => i.id === "gemini_web").status, "unknown"); assert.notEqual(state.health.overall, "ok");
     assert.equal(state.onboarding.needsSetup, true, "fresh incomplete config is invited to use the guide"); assert.equal(state.onboarding.skillAvailable, true); assert.equal(state.onboarding.skillName, "gemlatch-setup"); assert.equal(state.onboarding.provider, "none", "the fixture disables the tunnel"); assert.match(state.onboarding.summary, /尚未/);
@@ -558,6 +566,21 @@ test("buildGeminiHealth warns on non-English page with unknown ui_mode instead o
   assert.match(zhUnknown.hint, /English \(US\)/);
   assert.match(zhUnknown.hint, /exit 13/);
 
+  const enNotExposed = buildGeminiHealth(
+    BASE_CONFIG,
+    true,
+    checks("logged_in=true, input_ready=true, ui_mode=not-exposed, web_model=Neon, page_lang=en-US"),
+    false,
+    NOW,
+    ""
+  );
+  assert.equal(enNotExposed.status, "ok");
+  assert.equal(enNotExposed.metrics.pageUiMode, "not-exposed");
+  assert.equal(enNotExposed.metrics.uiModeApplicable, false);
+  assert.match(enNotExposed.summary, /uiMode 不适用/);
+  assert.doesNotMatch(enNotExposed.summary, /chat \/ Neon/);
+  assert.doesNotMatch(enNotExposed.hint, /English \(US\)/);
+  assert.match(enNotExposed.hint, /旧版 Chat\/Task 开关/);
   const enUnknown = buildGeminiHealth(
     BASE_CONFIG,
     true,
@@ -566,11 +589,8 @@ test("buildGeminiHealth warns on non-English page with unknown ui_mode instead o
     NOW,
     ""
   );
-  assert.equal(enUnknown.status, "degraded");
+  assert.equal(enUnknown.status, "degraded", "an unexplained unknown from a PASS doctor check stays fail-closed");
   assert.match(enUnknown.summary, /ui_mode 未识别/);
-  assert.doesNotMatch(enUnknown.summary, /chat \/ Neon/);
-  assert.doesNotMatch(enUnknown.hint, /English \(US\)/);
-  assert.match(enUnknown.hint, /页面是否已完成加载/);
   const modelUnknown = buildGeminiHealth(BASE_CONFIG, true, checks("logged_in=true, input_ready=true, ui_mode=chat, web_model=unknown, page_lang=en-US"), false, NOW, "");
   assert.equal(modelUnknown.status, "degraded");
   assert.match(modelUnknown.summary, /模型未识别/);
@@ -640,22 +660,36 @@ test("saving through settings API without stack restart marks snapshot applied s
   }
 });
 
-test("doctor probe verdicts refuse to call unobserved UI modes or models healthy", () => {
+test("doctor probe verdicts separate a retired mode switch from real page or model mismatches", () => {
   const cfg = { uiMode: "chat", webModel: "Neon" };
   const good = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "chat", web_model: "Neon keyboard_arrow_down", page_lang: "en-US" }, cfg);
   assert.equal(good.status, "PASS");
   assert.match(good.detail, /ui_mode=chat, web_model=Neon,/);
   assert.equal(good.hint, null);
+  for (const rawUi of [null, "unknown"]) {
+    const retired = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: rawUi, web_model: "Neon", page_lang: "en" }, cfg);
+    assert.equal(retired.status, "PASS", "a ready English page with only the unified model picker has no legacy uiMode to verify");
+    assert.match(retired.detail, /ui_mode=not-exposed, web_model=Neon, page_lang=en/);
+    assert.equal(retired.hint, null);
+    assert.doesNotMatch(retired.detail, /ui_mode=(?:chat|task)/, "the retired switch must never be reported as a guessed mode");
+  }
+  const modeDrift = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "task", web_model: "Neon", page_lang: "en" }, cfg);
+  assert.equal(modeDrift.status, "WARN"); assert.match(modeDrift.detail, /ui_mode=task, web_model=Neon/); assert.match(modeDrift.hint, /ui_mode='task'/); assert.match(modeDrift.hint, /configured to 'chat'/);
+  const modelDrift = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "chat", web_model: "Other", page_lang: "en" }, cfg);
+  assert.equal(modelDrift.status, "WARN"); assert.match(modelDrift.detail, /web_model=Other/); assert.match(modelDrift.hint, /web_model='Other'/); assert.match(modelDrift.hint, /configured to 'Neon'/);
   const zh = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "Neon", page_lang: "zh-CN" }, cfg);
   assert.equal(zh.status, "WARN"); assert.match(zh.detail, /ui_mode=unknown/); assert.match(zh.hint, /English \(US\)/); assert.match(zh.hint, /exit 13/);
-  const en = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "Neon", page_lang: "en-US" }, cfg);
-  assert.equal(en.status, "WARN"); assert.match(en.hint, /after it finishes loading/); assert.doesNotMatch(en.hint, /English \(US\)/);
+  const enNoModel = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "unknown", web_model: "unknown", page_lang: "en-US" }, cfg);
+  assert.equal(enNoModel.status, "WARN"); assert.match(enNoModel.detail, /ui_mode=unknown, web_model=unknown/); assert.match(enNoModel.hint, /after it finishes loading/); assert.match(enNoModel.hint, /webModel/);
   const model = evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "chat", web_model: "unknown", page_lang: "en-US" }, cfg);
   assert.equal(model.status, "WARN"); assert.match(model.detail, /web_model=unknown/); assert.match(model.hint, /webModel/);
   assert.equal(evaluateGeminiProbe({ logged_in: true, input_ready: true, ui_mode: "none", web_model: "unknown", page_lang: "en-US" }, cfg).status, "WARN");
   const signedOut = evaluateGeminiProbe({ logged_in: false, input_ready: true, ui_mode: "chat", web_model: "Neon", page_lang: "en-US" }, cfg);
   assert.equal(signedOut.status, "WARN"); assert.match(signedOut.detail, /logged_in=false/); assert.match(signedOut.hint, /signed-in/);
+  const signedOutRetired = evaluateGeminiProbe({ logged_in: false, input_ready: true, ui_mode: null, web_model: "Neon", page_lang: "en" }, cfg);
+  assert.equal(signedOutRetired.status, "WARN"); assert.match(signedOutRetired.detail, /ui_mode=unknown/); assert.doesNotMatch(signedOutRetired.detail, /not-exposed/);
   assert.equal(evaluateGeminiProbe({ logged_in: true, input_ready: false, ui_mode: "chat", web_model: "Neon" }, cfg).status, "WARN", "a ready UI alone cannot replace a usable input area");
+  assert.equal(evaluateGeminiProbe({ logged_in: true, input_ready: false, ui_mode: null, web_model: "Neon", page_lang: "en" }, cfg).status, "WARN", "not-exposed still requires a ready input area");
  });
 
 test("public endpoint hint ignores ignored Cloudflare fields and disabling but reports real origin changes", () => {
