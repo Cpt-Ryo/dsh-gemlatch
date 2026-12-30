@@ -2,7 +2,7 @@
 
 **在 DeepSeek Harness（DSH）里，让 Gemini 网页版帮你读代码、改项目。** 你只需要说出任务，剩下的浏览器启动、会话恢复、公网隧道和网关托管，都交给这个插件。
 
-`v1.1.2` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
+`v1.1.3` · Windows 10/11 x64 · DSH 插件 · [MIT 许可](LICENSE)
 
 ![GemLatch 如何把一句话变成 Gemini 对你的项目动手](docs/assets/overview.svg)
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | **不想翻日志猜哪里坏了** | DSH → **设置 → GemLatch**：一页把 38 项参数讲清楚、能修改校验保存；8 张健康卡把隧道、网关、代理、专用浏览器和 Gemini 网页端的状态说人话。正常、降级、异常、未运行、未知分得清，异常会给下一步建议。 |
 | **第一次装不想背参数** | 尚未配置好时，设置页出现「**引导 AI 完成初始配置**」。点一下会新开一个会话，自动把内嵌的 [`gemlatch-setup` 技能](skills/gemlatch-setup/SKILL.md)交给 AI：先检查真实状态，再逐个问你真正需要决定的授权工作区、隧道方案等，最后用体检收尾。 |
-| **不想它突然弹窗抢键盘** | 新安装默认 `browserMode: headless`，真无头运行，专用 Edge/Chrome 不占桌面窗口，不接收系统键盘焦点。默认不需要自购域名：走官方 **Tailscale Funnel**；Cloudflare 保留为显式可选，只有选了才提示并下载 `cloudflared.exe`。 |
+| **不想它突然弹窗抢键盘** | 新安装默认 `browserMode: headless`，真无头运行，专用 Edge/Chrome 不占桌面窗口，不接收系统键盘焦点。长程任务里自动回收闲置的 Gemini 标签（保留上限 + 安全探针），不会越用越多把专用浏览器拖垮。默认不需要自购域名：走官方 **Tailscale Funnel**；Cloudflare 保留为显式可选，只有选了才提示并下载 `cloudflared.exe`。 |
 | **聊到一半、换了标签、重启电脑** | `conversation` 可指定目标会话的 URL 或当前已打开标签的精确标题；`mode: "continue"` 在浏览器重启后按保存的会话 URL 自动找回，不会发错会话。 |
 | **长任务、权限和修改都想可管可查** | 支持异步长任务与进度查询；写入前有快照，`rollback_last` 可回退；默认关闭自动审批，显式开启后也只当次派单、只对同一 App、只点 Allow/Always allow、`shell_exec` 永不自动点，每次点击都有审计。 |
 
@@ -43,7 +43,7 @@
 ### 方式 A：用 Release 的 .tgz URL 安装（推荐，不需要 git）
 
 1. 打开 DSH → **插件（Plugins）** → 添加插件。
-2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.2**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.2.tgz`。
+2. 安装来源填最新 Release 的 `.tgz` 直链：`https://github.com/Cpt-Ryo/dsh-gemlatch/releases/download/v<版本>/dsh-gemlatch-<版本>.tgz`（本仓库当前源码版本 **1.1.3**（尚未发布 Release 时请用本地 `npm pack` 的 tgz））。也可以在 [Releases](https://github.com/Cpt-Ryo/dsh-gemlatch/releases) 下载同名文件后填本地绝对路径；若该版本还没有挂出 Release 资产，在仓库根目录运行 `npm pack`，用生成的 `dsh-gemlatch-1.1.3.tgz`。
 3. 安装完成后插件默认启用（`autoStart: true`）。首次启用只会自动准备 `gemlatch.exe`（v0.8.0，约 24 MB，下载并校验 SHA-256）与本地 `allowlist.toml` / `secret.key`（默认数据目录 `%USERPROFILE%\GemLatch`；本机已配置 `gemlatchDir` 时用该目录）。默认 Tailscale 方案使用官方已安装的 `tailscale.exe`，**不会要求域名、Cloudflare 授权，也不会下载 `cloudflared.exe`**。只有你显式选择 `tunnelProvider: "cloudflare"` 后，设置/健康页才会提示缺少 `cloudflared.exe`（2026.12.0，约 56 MB）并由 `gemlatch_setup action=auto` 下载校验；已经安装旧版 `gemlatch.exe` 的机器会在下一次检查本地资产时自动升级到 v0.8.0（升级前先 `gemlatch_stack action=stop` 释放旧 exe）。
 
 ### 方式 B：从 GitHub 仓库地址安装（本机必须先有 git）
@@ -186,7 +186,7 @@
 
 ### 内嵌初次配置技能 `gemlatch-setup`
 
-插件 1.1.2 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
+插件 1.1.3 自带一份中文引导技能 [`skills/gemlatch-setup/SKILL.md`](skills/gemlatch-setup/SKILL.md)，跟随 npm 包/tgz 离线安装。宿主提供 `ctx.skills` 时由 `lib/setup-skill.mjs` 以 bundled provider 注册：
 
 - 可以直接在 DSH 新会话输入 `/gemlatch-setup`，也可以从设置页的未配置卡片点击按钮自动开启会话。
 - 技能只给你一份有顺序的操作剧本：**先只读查看真实状态 → 解释选项并征求你的决定 → 仅保存你确认的字段 → 官方登录/授权由你本人 → 最后 `gemlatch_doctor` 全绿才收尾**。它不代填密码/验证码，不把完整 endpoint 或密钥写入摘要，也不会自动同意高风险选项。
@@ -346,9 +346,18 @@ test/unit.test.mjs / unit.cdp.test.mjs 既有行为回归（CLI/下载/看门狗
 npm test
 ```
 
-`npm test` 运行 7 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`。**共 173 条用例**；1.1.1 原有的 156 条全部保留，1.1.2 在并入真实环境修复与质量加固时新增 17 条（包括健康/Doctor 不将未知判为正常、保存窗口内的并发编辑与持久化异常、Tailscale 缓存过期/在途失效/启停后失效、看门狗两条重启路径的日志轮转、关闭隧道的安全引导，以及前端数字下拉、冷却计时器与保存反馈），并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
+`npm test` 运行 8 个测试文件：`test/unit.test.mjs`、`test/unit.cdp.test.mjs`、`test/unit.settings.test.mjs`、`test/unit.settings-client.test.mjs`、`test/unit.tailscale-proxy.test.mjs`、`test/unit.tailscale.test.mjs`、`test/unit.onboarding.test.mjs`、`test/unit.tab-hygiene.test.mjs`。**共 190 条用例**；1.1.1 原有的 156 条、1.1.2 的 17 条全部保留，1.1.3 新增 17 条（标签分类/规划、保留上限与单次关闭上限、保护会话与受保护标签、安全探针 fail-closed 与超时重试、并发守卫、健康卡片指标与降级、CDP 关闭原语），并继续保留暗色对比度、保存校验、审批、续聊、下载、无头与 Tailscale 回归。
 
 真实界面运行还需按 [docs/DETAIL.md](docs/DETAIL.md) 的说明打包并在本机 DSH profile 安装。设置页上线前实测：宽屏深/浅色、390px 窄屏、真实键盘输入、校验错误草稿保留、保存并重启后 watchdog 值回原、未配置三态卡片、真实按钮拉起会话并加载技能。未在 README 中放入包含个人侧栏信息或密钥的原始全屏截图；`docs/assets/` 中为脱敏/裁切后的插件画面与自绘 SVG。
+
+---
+
+## 版本 1.1.3 变化
+
+1. **闲置 Gemini 标签自动回收**：长程任务里 Gemini 每次派单都会新开标签且从不回收，专用无头浏览器最终被拖垮。1.1.3 新增 `lib/tab-hygiene.mjs`：派单结束后清扫，并在 ≥10 个 Gemini 标签时于派单前紧急清扫（单次最多关 5 个）；headless 保留上限 2、可见浏览器 4，同 canonical URL 的重复会话合并，永远至少留 1 个 Gemini 标签。零新增配置项、零持久标签表。
+2. **安全探针 fail-closed**：每个候选标签都经 CDP 只读探针确认「未在生成、没有草稿、没有待处理的 Allow/Deny 卡片、不是守卫页、可见模式下未聚焦」才关闭；探针异常/超时即跳过。后台标签可能被 Chrome 冻结，首次求值需要唤醒，故探针超时放宽到 4 秒并在 `probe_failed` 时重试一次（仍失败则跳过）。存在其他活跃异步任务或网关任务时不清扫；以需人工处理的退出码（3/4/5/7/15）结束时不清扫。清扫失败永不影响派单结果。
+3. **可观测性**：`gemlatch_stack action=status` 增加只读 `tabHygiene`；设置页 `browser_cdp` 健康卡暴露 `openTabs`/`openGeminiTabs`/`lastSweepAt`/`lastSweepClosed`/`lastSweepReason`，≥15 个 Gemini 标签时降级告警；清扫只在有动作时往 `gemlatch-suite.log` 写一条脱敏 `tab-hygiene-sweep`（不含 URL/标题）。
+4. **验证与交付记录**：8 个测试文件共 **190 条用例全部通过**（旧 173 条全保留 + 新增 17 条）；真机连续 4 次派单均 exit 0，派单后 Gemini 标签数稳定为 2（详见 `docs/DETAIL.md` 与验收记录）。设计稿 `docs/DESIGN-1.1.3-TAB-HYGIENE.md` 来自既有 GemLatch 讨论会话（复用而非新开会话）。1.1.3 仅本地，未推送 GitHub、未建 Release。
 
 ---
 

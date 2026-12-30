@@ -106,7 +106,7 @@ test("fresh installs resolve to Tailscale, legacy Cloudflare is preserved, expli
 });
 
 test("settings expose 38 fields with provider-scoped visibility, validation and restart impact", () => {
-  assert.equal(PLUGIN_VERSION, "1.1.2"); assert.equal(SETTINGS_FIELDS.length, 38);
+  assert.equal(PLUGIN_VERSION, "1.1.3"); assert.equal(SETTINGS_FIELDS.length, 38);
   for (const k of ["tunnelProvider", "tailscalePort", "tailscaleExe", "tailscaleHostname"]) assert.ok(SETTINGS_FIELDS.some((f) => f.key === k), k);
   const scoped = Object.fromEntries(SETTINGS_FIELDS.filter((f) => f.visibleWhen).map((f) => [f.key, f.visibleWhen.effectiveProvider]));
   for (const k of ["hostname", "tunnelName", "tunnelId", "tunnelProtocol", "cloudflaredExe", "cloudflaredConfig"]) assert.deepEqual(scoped[k], ["cloudflare"], k);
